@@ -66,7 +66,7 @@ export function TelaInicio() {
       </section>
 
       <div className="mx-auto max-w-6xl px-4 sm:px-6 lg:px-8">
-        <div className="relative z-10 -mt-4 grid grid-cols-2 gap-3 [&>a]:min-h-16 [&>a]:text-lg lg:hidden">
+        <div className="mt-4 grid grid-cols-2 gap-3 [&>a]:min-h-16 [&>a]:text-lg lg:hidden">
           <BotoesRegistrar />
         </div>
 

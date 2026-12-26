@@ -72,7 +72,8 @@ export function Casca({ children }: { children: React.ReactNode }) {
             </Link>
           ))}
         </nav>
-        <div className="mt-auto grid gap-2">
+        {/* Sobre o verde do menu, o botão verde de Entrada sumiria. */}
+        <div className="mt-auto grid gap-2 [&>a:first-child]:bg-white [&>a:first-child]:text-mata [&>a:first-child]:hover:bg-broto">
           <BotoesRegistrar />
         </div>
       </aside>
