@@ -8,6 +8,10 @@ const SAIDA = "out";
 const hash = createHash("sha256");
 const urls = [];
 
+// A Netlify pode alterar o HTML depois do build. Com o número da publicação na
+// conta, cada publicação renova a cópia guardada no aparelho.
+hash.update(process.env.DEPLOY_ID ?? "");
+
 const itens = await readdir(SAIDA, { recursive: true, withFileTypes: true });
 const arquivos = itens
   .filter((i) => i.isFile())
