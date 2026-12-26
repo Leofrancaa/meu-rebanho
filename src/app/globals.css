@@ -1,0 +1,100 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: var(--font-barlow), system-ui, sans-serif;
+  --font-brinco: var(--font-barlow-condensed), "Arial Narrow", sans-serif;
+
+  --color-tinta: #14231a;
+  --color-suave: #55645a;
+  --color-linha: #d9dfd6;
+  --color-chao: #f2f4ee;
+  --color-mata: #12452b;
+  --color-pasto: #1b6b3f;
+  --color-broto: #e1efdf;
+  --color-brinco: #ffd43b;
+  --color-saida: #f08a24;
+  --color-palha: #fdebd5;
+  --color-perigo: #b3261e;
+}
+
+@layer base {
+  html {
+    color-scheme: light;
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    background: var(--color-chao);
+    color: var(--color-tinta);
+  }
+  button:not(:disabled),
+  summary {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 3px solid var(--color-pasto);
+    outline-offset: 2px;
+  }
+  .fundo-escuro :focus-visible {
+    outline-color: var(--color-brinco);
+  }
+}
+
+@utility campo {
+  width: 100%;
+  min-height: 3rem;
+  border-radius: 0.75rem;
+  border: 1.5px solid var(--color-linha);
+  background: white;
+  padding: 0.625rem 0.875rem;
+  font-size: 1.0625rem;
+  &:focus {
+    outline: none;
+    border-color: var(--color-pasto);
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--color-pasto) 20%, transparent);
+  }
+  &[aria-invalid="true"] {
+    border-color: var(--color-perigo);
+  }
+  &::placeholder {
+    color: #7b887f;
+  }
+}
+
+@utility cartao {
+  border-radius: 1.25rem;
+  background: white;
+}
+
+dialog.folha {
+  margin: auto auto 0;
+  width: 100%;
+  max-width: 100%;
+  max-height: 92dvh;
+  border-radius: 1.5rem 1.5rem 0 0;
+  background: white;
+  color: var(--color-tinta);
+  overscroll-behavior: contain;
+  &::backdrop {
+    background: rgb(10 30 18 / 0.55);
+  }
+  @media (width >= 40rem) {
+    margin: auto;
+    max-width: 30rem;
+    border-radius: 1.5rem;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.folha[open] {
+    animation: subir 0.22s ease-out;
+  }
+  .surgir {
+    animation: subir 0.22s ease-out;
+  }
+  @keyframes subir {
+    from {
+      transform: translateY(1.5rem);
+      opacity: 0;
+    }
+  }
+}

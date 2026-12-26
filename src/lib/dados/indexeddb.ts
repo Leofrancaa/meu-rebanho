@@ -1,0 +1,377 @@
+import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction } from "idb";
+import { formatarData, normalizar } from "../formato";
+import {
+  CATEGORIAS,
+  MOTIVOS_ENTRADA,
+  MOTIVOS_SAIDA,
+  type Animal,
+  type DadosAnimal,
+  type Dia,
+  type Estado,
+  type FotoPronta,
+  type Movimento,
+  type NovaEntrada,
+  type NovaSaida,
+  type Pesagem,
+  type TamanhoFoto,
+} from "../tipos";
+import { criarExemplos } from "./exemplos";
+import { ErroDeRegra, type Repositorio } from "./repositorio";
+
+interface Foto extends FotoPronta {
+  id: string;
+}
+
+interface Esquema extends DBSchema {
+  animais: { key: string; value: Animal };
+  pesagens: { key: string; value: Pesagem; indexes: { animalId: string } };
+  movimentos: { key: string; value: Movimento; indexes: { animalId: string } };
+  fotos: { key: string; value: Foto };
+  config: { key: string; value: string };
+}
+
+const TABELAS = ["animais", "pesagens", "movimentos", "fotos", "config"] as const;
+type Tabela = (typeof TABELAS)[number];
+type Transacao = IDBPTransaction<Esquema, Tabela[], "readwrite">;
+
+const FORMATO_BACKUP = "meu-rebanho";
+const novoId = () => crypto.randomUUID();
+
+/** Guarda tudo no próprio aparelho, dentro do navegador. */
+export class RepositorioIndexedDB implements Repositorio {
+  private conexao?: Promise<IDBPDatabase<Esquema>>;
+  private urls = new Map<string, string>();
+
+  private db() {
+    this.conexao ??= openDB<Esquema>("meu-rebanho", 1, {
+      upgrade(db) {
+        db.createObjectStore("animais", { keyPath: "id" });
+        db.createObjectStore("pesagens", { keyPath: "id" }).createIndex("animalId", "animalId");
+        db.createObjectStore("movimentos", { keyPath: "id" }).createIndex("animalId", "animalId");
+        db.createObjectStore("fotos", { keyPath: "id" });
+        db.createObjectStore("config");
+      },
+      terminated: () => {
+        this.conexao = undefined;
+      },
+    });
+    this.conexao.catch(() => {
+      this.conexao = undefined;
+    });
+    return this.conexao;
+  }
+
+  /** Executa tudo em uma transação só: qualquer erro desfaz o conjunto. */
+  private async gravar<T>(acao: (tx: Transacao) => Promise<T>): Promise<T> {
+    const db = await this.db();
+    const tx = db.transaction([...TABELAS], "readwrite");
+    try {
+      const resultado = await acao(tx);
+      await tx.done;
+      return resultado;
+    } catch (erro) {
+      tx.done.catch(() => {});
+      try {
+        tx.abort();
+      } catch {
+        // A transação já tinha sido encerrada pelo navegador.
+      }
+      if (erro instanceof DOMException && erro.name === "QuotaExceededError")
+        throw new ErroDeRegra("O aparelho está sem espaço para salvar.");
+      throw erro;
+    }
+  }
+
+  async carregar(): Promise<Estado> {
+    const tx = (await this.db()).transaction(["animais", "pesagens", "movimentos", "config"]);
+    const [animais, pesagens, movimentos, nomeFazenda] = await Promise.all([
+      tx.objectStore("animais").getAll(),
+      tx.objectStore("pesagens").getAll(),
+      tx.objectStore("movimentos").getAll(),
+      tx.objectStore("config").get("nomeFazenda"),
+    ]);
+    return { animais, pesagens, movimentos, nomeFazenda: nomeFazenda ?? "" };
+  }
+
+  async salvarNomeFazenda(nome: string) {
+    await (await this.db()).put("config", nome.trim(), "nomeFazenda");
+  }
+
+  /** Dois animais no rebanho não podem ter o mesmo brinco; quem saiu libera o número. */
+  private async exigirNumeroLivre(tx: Transacao, numero: string, ignorarId?: string) {
+    const [animais, movimentos] = await Promise.all([
+      tx.objectStore("animais").getAll(),
+      tx.objectStore("movimentos").getAll(),
+    ]);
+    const sairam = new Set(movimentos.filter((m) => m.tipo === "saida").map((m) => m.animalId));
+    const alvo = normalizar(numero);
+    if (animais.some((a) => a.id !== ignorarId && !sairam.has(a.id) && normalizar(a.numero) === alvo))
+      throw new ErroDeRegra(`Já existe um animal no rebanho com o número ${numero}.`);
+  }
+
+  async registrarEntrada(e: NovaEntrada) {
+    return this.gravar(async (tx) => {
+      const numero = e.numero.trim();
+      await this.exigirNumeroLivre(tx, numero);
+      const criadoEm = Date.now();
+      const animal: Animal = {
+        id: novoId(),
+        numero,
+        categoria: e.categoria,
+        raca: e.raca,
+        lote: e.lote,
+        observacao: e.observacao,
+        fotoId: e.foto && novoId(),
+        criadoEm,
+      };
+      const movimentoId = novoId();
+      if (e.foto && animal.fotoId) await tx.objectStore("fotos").put({ id: animal.fotoId, ...e.foto });
+      await tx.objectStore("animais").put(animal);
+      await tx.objectStore("movimentos").put({
+        id: movimentoId,
+        animalId: animal.id,
+        tipo: "entrada",
+        motivo: e.motivo,
+        data: e.data,
+        pesoKg: e.pesoKg,
+        valor: e.valor,
+        criadoEm,
+      });
+      await tx.objectStore("pesagens").put({
+        id: novoId(),
+        animalId: animal.id,
+        data: e.data,
+        pesoKg: e.pesoKg,
+        criadoEm,
+        movimentoId,
+      });
+      return animal.id;
+    });
+  }
+
+  async registrarSaida(s: NovaSaida) {
+    await this.gravar(async (tx) => {
+      const criadoEm = Date.now();
+      for (const { id, pesoKg } of s.animais) {
+        const animal = await tx.objectStore("animais").get(id);
+        if (!animal) throw new ErroDeRegra("Animal não encontrado.");
+        const movimentos = await tx.objectStore("movimentos").index("animalId").getAll(id);
+        if (movimentos.some((m) => m.tipo === "saida"))
+          throw new ErroDeRegra(`O animal ${animal.numero} já teve a saída registrada.`);
+        const entrada = movimentos.find((m) => m.tipo === "entrada");
+        if (entrada && s.data < entrada.data)
+          throw new ErroDeRegra(`O animal ${animal.numero} só entrou em ${formatarData(entrada.data)}.`);
+
+        const movimentoId = novoId();
+        await tx.objectStore("movimentos").put({
+          id: movimentoId,
+          animalId: id,
+          tipo: "saida",
+          motivo: s.motivo,
+          data: s.data,
+          pesoKg,
+          valor: s.valor,
+          observacao: s.observacao,
+          criadoEm,
+        });
+        if (pesoKg !== undefined)
+          await tx
+            .objectStore("pesagens")
+            .put({ id: novoId(), animalId: id, data: s.data, pesoKg, criadoEm, movimentoId });
+      }
+    });
+  }
+
+  async desfazerSaida(movimentoId: string) {
+    await this.gravar(async (tx) => {
+      const mov = await tx.objectStore("movimentos").get(movimentoId);
+      if (mov?.tipo !== "saida") throw new ErroDeRegra("Saída não encontrada.");
+      const animal = await tx.objectStore("animais").get(mov.animalId);
+      if (!animal) throw new ErroDeRegra("Animal não encontrado.");
+      await this.exigirNumeroLivre(tx, animal.numero, animal.id);
+      await tx.objectStore("movimentos").delete(movimentoId);
+      const pesagens = await tx.objectStore("pesagens").index("animalId").getAll(animal.id);
+      for (const p of pesagens)
+        if (p.movimentoId === movimentoId) await tx.objectStore("pesagens").delete(p.id);
+    });
+  }
+
+  async registrarPesagem(p: { animalId: string; data: Dia; pesoKg: number }) {
+    await this.gravar(async (tx) => {
+      if (!(await tx.objectStore("animais").get(p.animalId))) throw new ErroDeRegra("Animal não encontrado.");
+      const movimentos = await tx.objectStore("movimentos").index("animalId").getAll(p.animalId);
+      const entrada = movimentos.find((m) => m.tipo === "entrada");
+      if (entrada && p.data < entrada.data)
+        throw new ErroDeRegra(`Este animal só entrou em ${formatarData(entrada.data)}.`);
+      await tx.objectStore("pesagens").put({ id: novoId(), criadoEm: Date.now(), ...p });
+    });
+  }
+
+  async excluirPesagem(id: string) {
+    await (await this.db()).delete("pesagens", id);
+  }
+
+  async atualizarAnimal(id: string, dados: DadosAnimal, foto?: FotoPronta | null) {
+    await this.gravar(async (tx) => {
+      const atual = await tx.objectStore("animais").get(id);
+      if (!atual) throw new ErroDeRegra("Animal não encontrado.");
+      const movimentos = await tx.objectStore("movimentos").index("animalId").getAll(id);
+      const numero = dados.numero.trim();
+      if (!movimentos.some((m) => m.tipo === "saida")) await this.exigirNumeroLivre(tx, numero, id);
+
+      let fotoId = atual.fotoId;
+      if (foto !== undefined) {
+        if (fotoId) await tx.objectStore("fotos").delete(fotoId);
+        fotoId = foto ? novoId() : undefined;
+        if (foto && fotoId) await tx.objectStore("fotos").put({ id: fotoId, ...foto });
+      }
+      await tx.objectStore("animais").put({ ...atual, ...dados, numero, fotoId });
+    });
+  }
+
+  private async apagarAnimal(tx: Transacao, animal: Animal) {
+    for (const tabela of ["pesagens", "movimentos"] as const) {
+      const ids = await tx.objectStore(tabela).index("animalId").getAllKeys(animal.id);
+      for (const id of ids) await tx.objectStore(tabela).delete(id);
+    }
+    if (animal.fotoId) await tx.objectStore("fotos").delete(animal.fotoId);
+    await tx.objectStore("animais").delete(animal.id);
+  }
+
+  async excluirAnimal(id: string) {
+    await this.gravar(async (tx) => {
+      const animal = await tx.objectStore("animais").get(id);
+      if (animal) await this.apagarAnimal(tx, animal);
+    });
+  }
+
+  async urlDaFoto(fotoId: string, tamanho: TamanhoFoto) {
+    const chave = `${fotoId}/${tamanho}`;
+    const pronta = this.urls.get(chave);
+    if (pronta) return pronta;
+    const foto = await (await this.db()).get("fotos", fotoId);
+    if (!foto) return null;
+    // Outra chamada pode ter criado o endereço enquanto esta lia o banco.
+    const url = this.urls.get(chave) ?? URL.createObjectURL(foto[tamanho]);
+    this.urls.set(chave, url);
+    return url;
+  }
+
+  async exportarBackup() {
+    const estado = await this.carregar();
+    const db = await this.db();
+    // Montado em pedaços para não segurar todas as fotos em um texto só.
+    const partes: BlobPart[] = [
+      `{"formato":"${FORMATO_BACKUP}","versao":1,"geradoEm":${JSON.stringify(new Date().toISOString())},"estado":`,
+      JSON.stringify(estado),
+      `,"fotos":[`,
+    ];
+    let primeira = true;
+    for (const id of await db.getAllKeys("fotos")) {
+      const foto = await db.get("fotos", id);
+      if (!foto) continue;
+      const [grande, mini] = await Promise.all([paraDataUrl(foto.grande), paraDataUrl(foto.mini)]);
+      partes.push(new Blob([(primeira ? "" : ",") + JSON.stringify({ id, grande, mini })]));
+      primeira = false;
+    }
+    partes.push("]}");
+    return new Blob(partes, { type: "application/json" });
+  }
+
+  async importarBackup(arquivo: Blob) {
+    const backup = await lerBackup(arquivo);
+    const fotos: Foto[] = [];
+    for (const f of backup.fotos)
+      fotos.push({ id: f.id, grande: deDataUrl(f.grande), mini: deDataUrl(f.mini) });
+
+    await this.gravar(async (tx) => {
+      for (const t of TABELAS) await tx.objectStore(t).clear();
+      const { animais, pesagens, movimentos, nomeFazenda } = backup.estado;
+      for (const a of animais) await tx.objectStore("animais").put(a);
+      for (const p of pesagens) await tx.objectStore("pesagens").put(p);
+      for (const m of movimentos) await tx.objectStore("movimentos").put(m);
+      for (const f of fotos) await tx.objectStore("fotos").put(f);
+      await tx.objectStore("config").put(nomeFazenda, "nomeFazenda");
+    });
+    for (const url of this.urls.values()) URL.revokeObjectURL(url);
+    this.urls.clear();
+  }
+
+  async incluirExemplos() {
+    const { animais, pesagens, movimentos } = criarExemplos();
+    await this.gravar(async (tx) => {
+      if ((await tx.objectStore("animais").count()) > 0)
+        throw new ErroDeRegra("Os exemplos só podem ser incluídos com o rebanho vazio.");
+      for (const a of animais) await tx.objectStore("animais").put(a);
+      for (const p of pesagens) await tx.objectStore("pesagens").put(p);
+      for (const m of movimentos) await tx.objectStore("movimentos").put(m);
+    });
+  }
+
+  async removerExemplos() {
+    await this.gravar(async (tx) => {
+      for (const a of await tx.objectStore("animais").getAll()) if (a.exemplo) await this.apagarAnimal(tx, a);
+    });
+  }
+}
+
+interface Backup {
+  estado: Estado;
+  fotos: { id: string; grande: string; mini: string }[];
+}
+
+const ehObjeto = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
+const ehDia = (v: unknown) => typeof v === "string" && /^\d{4}-\d{2}-\d{2}$/.test(v);
+const ehPeso = (v: unknown) => typeof v === "number" && Number.isFinite(v);
+const lista = (v: unknown, valido: (i: Record<string, unknown>) => boolean) =>
+  Array.isArray(v) && v.every((i) => ehObjeto(i) && typeof i.id === "string" && valido(i));
+
+/** Confere o arquivo inteiro antes de apagar qualquer coisa. */
+async function lerBackup(arquivo: Blob): Promise<Backup> {
+  const invalido = new ErroDeRegra("Este arquivo não é uma cópia de segurança válida.");
+  let b: unknown;
+  try {
+    b = JSON.parse(await arquivo.text());
+  } catch {
+    throw invalido;
+  }
+  if (!ehObjeto(b) || b.formato !== FORMATO_BACKUP || b.versao !== 1 || !ehObjeto(b.estado)) throw invalido;
+  const e = b.estado;
+  const ok =
+    typeof e.nomeFazenda === "string" &&
+    lista(
+      e.animais,
+      (a) => typeof a.numero === "string" && (CATEGORIAS as readonly unknown[]).includes(a.categoria)
+    ) &&
+    lista(e.pesagens, (p) => typeof p.animalId === "string" && ehDia(p.data) && ehPeso(p.pesoKg)) &&
+    lista(
+      e.movimentos,
+      (m) =>
+        typeof m.animalId === "string" &&
+        ehDia(m.data) &&
+        (m.pesoKg === undefined || ehPeso(m.pesoKg)) &&
+        ((m.tipo === "entrada" && String(m.motivo) in MOTIVOS_ENTRADA) ||
+          (m.tipo === "saida" && String(m.motivo) in MOTIVOS_SAIDA))
+    ) &&
+    lista(b.fotos, (f) => [f.grande, f.mini].every((u) => typeof u === "string" && u.startsWith("data:image/")));
+  if (!ok) throw invalido;
+  return b as unknown as Backup;
+}
+
+function paraDataUrl(blob: Blob): Promise<string> {
+  return new Promise((ok, erro) => {
+    const leitor = new FileReader();
+    leitor.onload = () => ok(leitor.result as string);
+    leitor.onerror = () => erro(leitor.error);
+    leitor.readAsDataURL(blob);
+  });
+}
+
+function deDataUrl(url: string): Blob {
+  try {
+    const bytes = Uint8Array.from(atob(url.slice(url.indexOf(",") + 1)), (c) => c.charCodeAt(0));
+    return new Blob([bytes], { type: "image/jpeg" });
+  } catch {
+    throw new ErroDeRegra("Uma das fotos da cópia de segurança está danificada.");
+  }
+}
