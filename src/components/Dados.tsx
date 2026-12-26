@@ -105,7 +105,8 @@ export function DadosProvider({ children }: { children: React.ReactNode }) {
     const aoVoltar = () => {
       if (document.visibilityState === "visible") void recarregar();
     };
-    aoVoltar();
+    // Sem os exemplos o app funciona igual, então uma falha não impede a abertura.
+    repositorio.prepararPrimeiroUso().catch(console.error).finally(aoVoltar);
     document.addEventListener("visibilitychange", aoVoltar);
     return () => document.removeEventListener("visibilitychange", aoVoltar);
   }, [recarregar]);

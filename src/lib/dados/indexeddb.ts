@@ -35,6 +35,8 @@ type Tabela = (typeof TABELAS)[number];
 type Transacao = IDBPTransaction<Esquema, Tabela[], "readwrite">;
 
 const FORMATO_BACKUP = "meu-rebanho";
+/** Lembra que os exemplos já apareceram, para não voltarem depois de apagados. */
+const EXEMPLOS_MOSTRADOS = "exemplosMostrados";
 const novoId = () => crypto.randomUUID();
 
 /** Guarda tudo no próprio aparelho, dentro do navegador. */
@@ -105,8 +107,10 @@ export class RepositorioIndexedDB implements Repositorio {
     ]);
     const sairam = new Set(movimentos.filter((m) => m.tipo === "saida").map((m) => m.animalId));
     const alvo = normalizar(numero);
-    if (animais.some((a) => a.id !== ignorarId && !sairam.has(a.id) && normalizar(a.numero) === alvo))
-      throw new ErroDeRegra(`Já existe um animal no rebanho com o número ${numero}.`);
+    const igual = animais.find((a) => a.id !== ignorarId && !sairam.has(a.id) && normalizar(a.numero) === alvo);
+    if (igual?.exemplo)
+      throw new ErroDeRegra(`O número ${numero} é de um animal de exemplo. Apague os exemplos na tela inicial.`);
+    if (igual) throw new ErroDeRegra(`Já existe um animal no rebanho com o número ${numero}.`);
   }
 
   async registrarEntrada(e: NovaEntrada) {
@@ -292,19 +296,28 @@ export class RepositorioIndexedDB implements Repositorio {
       for (const m of movimentos) await tx.objectStore("movimentos").put(m);
       for (const f of fotos) await tx.objectStore("fotos").put(f);
       await tx.objectStore("config").put(nomeFazenda, "nomeFazenda");
+      await tx.objectStore("config").put("sim", EXEMPLOS_MOSTRADOS);
     });
     for (const url of this.urls.values()) URL.revokeObjectURL(url);
     this.urls.clear();
   }
 
+  async prepararPrimeiroUso() {
+    const db = await this.db();
+    if (await db.get("config", EXEMPLOS_MOSTRADOS)) return;
+    if ((await db.count("animais")) === 0) await this.incluirExemplos();
+    await db.put("config", "sim", EXEMPLOS_MOSTRADOS);
+  }
+
   async incluirExemplos() {
-    const { animais, pesagens, movimentos } = criarExemplos();
+    const { animais, pesagens, movimentos, fotos } = await criarExemplos();
     await this.gravar(async (tx) => {
       if ((await tx.objectStore("animais").count()) > 0)
         throw new ErroDeRegra("Os exemplos só podem ser incluídos com o rebanho vazio.");
       for (const a of animais) await tx.objectStore("animais").put(a);
       for (const p of pesagens) await tx.objectStore("pesagens").put(p);
       for (const m of movimentos) await tx.objectStore("movimentos").put(m);
+      for (const f of fotos) await tx.objectStore("fotos").put(f);
     });
   }
 

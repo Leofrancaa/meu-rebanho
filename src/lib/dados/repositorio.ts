@@ -33,6 +33,11 @@ export interface Repositorio {
   /** Substitui todos os dados pelos do arquivo. */
   importarBackup(arquivo: Blob): Promise<void>;
 
+  /**
+   * Chamado ao abrir o app. Na primeira vez, com o rebanho vazio, inclui os
+   * exemplos. Com um banco de dados real, pode não fazer nada.
+   */
+  prepararPrimeiroUso(): Promise<void>;
   incluirExemplos(): Promise<void>;
   removerExemplos(): Promise<void>;
 }
