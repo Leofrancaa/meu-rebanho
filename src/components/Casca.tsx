@@ -3,7 +3,6 @@
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
-  CloudOff,
   History,
   House,
   LayoutList,
@@ -15,6 +14,7 @@ import {
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { Acesso } from "@/telas/Acesso";
 import { Cabeca } from "./Cabeca";
 import { useDados, useNuvem } from "./Dados";
 import { classeBotao } from "./Botao";
@@ -44,7 +44,7 @@ export function BotoesRegistrar({ aoEscolher }: { aoEscolher?: () => void }) {
 export function Casca({ children }: { children: React.ReactNode }) {
   const rota = usePathname().replace(/\/$/, "") || "/";
   const { nomeFazenda, situacao } = useDados();
-  const { situacao: nuvemEsta } = useNuvem();
+  const { conta, situacao: nuvemEsta } = useNuvem();
   const [registrar, setRegistrar] = useState(false);
   const atualizar = useAtualizar();
   const online = useOnline();
@@ -54,6 +54,17 @@ export function Casca({ children }: { children: React.ReactNode }) {
   useEffect(() => void registrarServiceWorker(), []);
 
   const ativo = (href: string) => rota === href || (href === "/rebanho" && rota === "/animal") || (href === "/ajustes" && rota === "/conta");
+
+  // Sem internet, quem já entrou continua usando. Com o login vencido, espera a pessoa
+  // terminar o formulário para não perder o que ela digitou.
+  const vencida = nuvemEsta === "semSessao" && online && !formulario;
+  if (situacao !== "erro" && (!conta || conta.encerrada || vencida))
+    return (
+      <>
+        <Acesso />
+        {atualizar && <AvisoVersao atualizar={atualizar} />}
+      </>
+    );
 
   return (
     <div className="lg:pl-64">
@@ -86,15 +97,6 @@ export function Casca({ children }: { children: React.ReactNode }) {
         </p>
       )}
 
-      {online && nuvemEsta === "semSessao" && rota !== "/conta" && (
-        <Link
-          href="/conta"
-          className="flex items-center justify-center gap-2 bg-tinta px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3 text-[0.9375rem] font-medium text-white underline underline-offset-4"
-        >
-          <CloudOff className="size-4 shrink-0" aria-hidden /> Entre de novo para enviar seus registros
-        </Link>
-      )}
-
       <main className={formulario ? "pb-8" : "pb-32 lg:pb-12"}>
         {situacao === "erro" ? (
           <div className="mx-auto max-w-md p-6 pt-24 text-center">
@@ -112,14 +114,7 @@ export function Casca({ children }: { children: React.ReactNode }) {
         )}
       </main>
 
-      {atualizar && (
-        <button
-          onClick={atualizar}
-          className="surgir fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom)+6.5rem)] z-30 mx-auto flex max-w-sm items-center justify-center gap-2 rounded-2xl bg-tinta px-4 py-3 font-semibold text-white shadow-lg lg:bottom-6"
-        >
-          <RefreshCw className="size-5 text-brinco" aria-hidden /> Versão nova disponível. Atualizar
-        </button>
-      )}
+      {atualizar && <AvisoVersao atualizar={atualizar} />}
 
       {!formulario && (
         <nav
@@ -152,6 +147,17 @@ export function Casca({ children }: { children: React.ReactNode }) {
         </Folha>
       )}
     </div>
+  );
+}
+
+function AvisoVersao({ atualizar }: { atualizar: () => void }) {
+  return (
+    <button
+      onClick={atualizar}
+      className="surgir fixed inset-x-4 bottom-[calc(env(safe-area-inset-bottom)+6.5rem)] z-30 mx-auto flex max-w-sm items-center justify-center gap-2 rounded-2xl bg-tinta px-4 py-3 font-semibold text-white shadow-lg lg:bottom-6"
+    >
+      <RefreshCw className="size-5 text-brinco" aria-hidden /> Versão nova disponível. Atualizar
+    </button>
   );
 }
 

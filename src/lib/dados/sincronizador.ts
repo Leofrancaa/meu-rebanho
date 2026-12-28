@@ -6,8 +6,8 @@ const LINHAS_POR_ENVIO = 300;
 const FOTOS_POR_VEZ = 20;
 
 export interface EstadoNuvem {
-  /** null: o app está só neste aparelho, sem conta. */
-  conta: Conta | null;
+  /** undefined: ainda não leu o aparelho. null: ninguém entrou neste aparelho. */
+  conta: Conta | null | undefined;
   situacao: "parado" | "enviando" | "semInternet" | "semSessao" | "erro";
   /** Registros e fotos que ainda não chegaram à nuvem. */
   pendentes: number;
@@ -15,7 +15,7 @@ export interface EstadoNuvem {
   recusados: number;
 }
 
-const INICIAL: EstadoNuvem = { conta: null, situacao: "parado", pendentes: 0, recusados: 0 };
+const INICIAL: EstadoNuvem = { conta: undefined, situacao: "parado", pendentes: 0, recusados: 0 };
 
 /**
  * Mantém o aparelho e a nuvem iguais. As telas sempre leem e gravam no aparelho;
@@ -49,6 +49,11 @@ export class Sincronizador {
     this.ouvintes.forEach((f) => f());
   }
 
+  /** Lê a conta guardada no aparelho, sem esperar a internet nem as outras abas. */
+  async abrir() {
+    if (this.estado.conta === undefined) await this.mudar("parado");
+  }
+
   /** Pode ser chamado à vontade: chamadas durante um envio viram uma só, logo depois. */
   sincronizar(): Promise<void> {
     if (this.emCurso) {
@@ -75,7 +80,9 @@ export class Sincronizador {
 
   private async rodada() {
     try {
-      if (!(await this.local.conta())) return await this.mudar("parado");
+      const conta = await this.local.conta();
+      if (!conta) return await this.mudar("parado");
+      if (conta.encerrada) return await this.mudar("semSessao");
       await this.mudar("enviando");
       await this.trocarLinhas();
       await this.enviarFotos();

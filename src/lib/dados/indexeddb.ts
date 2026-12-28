@@ -26,9 +26,11 @@ interface Foto extends Partial<FotoPronta> {
 
 /** A conta e a fazenda a que este aparelho está ligado. */
 export interface Conta {
-  email: string;
+  usuario: string;
   fazendaId: string;
   codigoConvite: string;
+  /** A pessoa tocou em "Sair". Vale também sem internet. */
+  encerrada?: boolean;
 }
 
 /** Algo que mudou no aparelho e ainda não foi para a nuvem. A linha em si fica na tabela dela. */
@@ -498,7 +500,7 @@ export class RepositorioIndexedDB implements Repositorio {
           // Tudo daqui é da outra fazenda e já está na nuvem.
           if ((await tx.objectStore("pendentes").count()) > 0)
             throw new ErroDeRegra(
-              `Este aparelho tem registros de outra fazenda que ainda não foram enviados. Entre com ${anterior.email} para enviar.`
+              `Este aparelho tem registros de outra fazenda que ainda não foram enviados. Entre com o usuário ${anterior.usuario} para enviar.`
             );
           const semFila = new Gravacao(tx, false);
           for (const a of await tx.objectStore("animais").getAll())
@@ -519,6 +521,11 @@ export class RepositorioIndexedDB implements Repositorio {
       await config.put(JSON.stringify(conta), CONTA);
     });
     this.esquecerUrls();
+  }
+
+  async encerrarConta() {
+    const conta = await this.conta();
+    if (conta) await (await this.db()).put("config", JSON.stringify({ ...conta, encerrada: true }), CONTA);
   }
 
   async contarFila() {

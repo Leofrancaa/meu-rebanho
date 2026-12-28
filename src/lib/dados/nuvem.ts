@@ -8,6 +8,7 @@ import { ErroDeRegra } from "./repositorio";
  * cookie do login é do nosso domínio; o Safari do iPhone bloqueia o de outros.
  */
 const AUTH = "/api/auth";
+const LOGIN = "/api/login";
 const BANCO = "/api/banco/rpc";
 const FOTOS = "/api/fotos";
 
@@ -53,15 +54,13 @@ export class ErroDeConexao extends ErroDeRegra {
   }
 }
 
-const MENSAGENS: Record<string, string> = {
-  INVALID_EMAIL_OR_PASSWORD: "E-mail ou senha errados.",
-  USER_ALREADY_EXISTS: "Já existe uma conta com este e-mail.",
-  USER_ALREADY_EXISTS_USE_ANOTHER_EMAIL: "Já existe uma conta com este e-mail.",
-  INVALID_EMAIL: "Este e-mail não parece certo.",
-  PASSWORD_TOO_SHORT: "A senha precisa ter pelo menos 8 caracteres.",
-  PASSWORD_TOO_LONG: "A senha é longa demais.",
-  INVALID_TOKEN: "Este link já foi usado ou venceu. Peça outro.",
-};
+/** "João " vira "joao": quem digita não precisa lembrar de acento nem de maiúscula. */
+export const normalizarUsuario = (texto: string) =>
+  texto
+    .trim()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
 
 async function pedir(url: string, init: RequestInit): Promise<Response> {
   let r: Response;
@@ -85,22 +84,29 @@ async function autenticar(caminho: string, corpo: unknown) {
   const r = await postar(`${AUTH}/${caminho}`, corpo);
   if (r.ok) return;
   if (r.status === 429) throw new ErroDeRegra("Muitas tentativas. Espere um minuto e tente de novo.");
-  const { code } = await r.json().catch(() => ({ code: "" }));
-  throw new ErroDeRegra(MENSAGENS[code] ?? "Não foi possível concluir. Tente de novo.");
+  throw new ErroDeRegra("Não foi possível concluir. Tente de novo.");
+}
+
+/** Função `login` do Neon: ela acha o e-mail do nome de usuário e escreve os erros para a pessoa ler. */
+async function login(operacao: "entrar" | "criar" | "trocarSenha", dados: Record<string, string>) {
+  const r = await postar(LOGIN, { operacao, ...dados });
+  const corpo = await r.json().catch(() => null);
+  if (!r.ok) throw new ErroDeRegra(corpo?.erro ?? "Não foi possível concluir. Tente de novo.");
+  return corpo as { usuario: string | null };
 }
 
 export class NuvemNeon implements Nuvem {
   /** Passe de 15 minutos que o banco e as fotos aceitam. */
   private passe?: { valor: string; venceEm: number };
 
-  async entrar(email: string, senha: string) {
+  async entrar(usuario: string, senha: string) {
     this.passe = undefined;
-    await autenticar("sign-in/email", { email, password: senha });
+    await login("entrar", { usuario, senha });
   }
 
-  async criarConta(nome: string, email: string, senha: string) {
+  async criarConta(usuario: string, email: string, senha: string) {
     this.passe = undefined;
-    await autenticar("sign-up/email", { name: nome, email, password: senha });
+    await login("criar", { usuario, email, senha });
   }
 
   async sair() {
@@ -113,8 +119,9 @@ export class NuvemNeon implements Nuvem {
     return autenticar("request-password-reset", { email, redirectTo: endereco });
   }
 
-  trocarSenha(token: string, senha: string) {
-    return autenticar("reset-password", { token, newPassword: senha });
+  /** Devolve o nome de usuário do dono do link. */
+  async trocarSenha(token: string, senha: string) {
+    return (await login("trocarSenha", { token, senha })).usuario;
   }
 
   private async obterPasse() {
