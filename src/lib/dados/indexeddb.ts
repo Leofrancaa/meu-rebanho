@@ -16,10 +16,41 @@ import {
   type TamanhoFoto,
 } from "../tipos";
 import { criarExemplos } from "./exemplos";
+import type { Excluido, Mudancas, Novidades } from "./nuvem";
 import { ErroDeRegra, type Repositorio } from "./repositorio";
 
-interface Foto extends FotoPronta {
+/** Uma foto que veio da nuvem pode ter só um dos tamanhos. */
+interface Foto extends Partial<FotoPronta> {
   id: string;
+}
+
+/** A conta e a fazenda a que este aparelho está ligado. */
+export interface Conta {
+  email: string;
+  fazendaId: string;
+  codigoConvite: string;
+}
+
+/** Algo que mudou no aparelho e ainda não foi para a nuvem. A linha em si fica na tabela dela. */
+interface Pendente {
+  /** "tabela/id", para cada linha entrar na fila uma vez só. */
+  chave: string;
+  tabela: "animais" | "pesagens" | "movimentos" | "fotos" | "nomeFazenda";
+  id: string;
+  excluido: boolean;
+  em: number;
+  /** Muda a cada gravação: mostra se a linha mudou de novo durante o envio. */
+  marca: string;
+  /** Motivo da nuvem para não aceitar. Sai da fila até a linha mudar. */
+  recusado?: string;
+}
+
+export interface Lote {
+  fazendaId: string;
+  versao: number;
+  mudancas: Mudancas;
+  enviados: Pendente[];
+  resta: boolean;
 }
 
 interface Esquema extends DBSchema {
@@ -28,25 +59,68 @@ interface Esquema extends DBSchema {
   movimentos: { key: string; value: Movimento; indexes: { animalId: string } };
   fotos: { key: string; value: Foto };
   config: { key: string; value: string };
+  pendentes: { key: string; value: Pendente };
 }
 
-const TABELAS = ["animais", "pesagens", "movimentos", "fotos", "config"] as const;
+const TABELAS = ["animais", "pesagens", "movimentos", "fotos", "config", "pendentes"] as const;
+/** Na ordem em que precisam chegar ao banco. */
+const SINCRONIZADAS = ["animais", "movimentos", "pesagens"] as const;
 type Tabela = (typeof TABELAS)[number];
 type Transacao = IDBPTransaction<Esquema, Tabela[], "readwrite">;
 
 const FORMATO_BACKUP = "meu-rebanho";
 /** Lembra que os exemplos já apareceram, para não voltarem depois de apagados. */
 const EXEMPLOS_MOSTRADOS = "exemplosMostrados";
+const CONTA = "conta";
+/** Última versão da fazenda que este aparelho recebeu. */
+const VERSAO = "versao";
 const novoId = () => crypto.randomUUID();
+
+const foiExcluido = (linha: { id: string }): linha is Excluido => "excluido" in linha;
+
+/** Uma transação em que cada mudança também entra na fila da nuvem, se houver conta. */
+class Gravacao {
+  constructor(
+    readonly tx: Transacao,
+    private ligado: boolean
+  ) {}
+
+  async salvar<T extends (typeof SINCRONIZADAS)[number] | "fotos">(tabela: T, valor: Esquema[T]["value"]) {
+    await (this.tx.objectStore(tabela) as { put(v: unknown): Promise<unknown> }).put(valor);
+    await this.marcar(tabela, valor.id, false);
+  }
+
+  async apagar(tabela: (typeof SINCRONIZADAS)[number] | "fotos", id: string) {
+    await this.tx.objectStore(tabela).delete(id);
+    await this.marcar(tabela, id, true);
+  }
+
+  async salvarNomeFazenda(nome: string) {
+    await this.tx.objectStore("config").put(nome, "nomeFazenda");
+    await this.marcar("nomeFazenda", "", false);
+  }
+
+  async marcar(tabela: Pendente["tabela"], id: string, excluido: boolean) {
+    if (!this.ligado) return;
+    await this.tx
+      .objectStore("pendentes")
+      .put({ chave: `${tabela}/${id}`, tabela, id, excluido, em: Date.now(), marca: novoId() });
+  }
+}
 
 /** Guarda tudo no próprio aparelho, dentro do navegador. */
 export class RepositorioIndexedDB implements Repositorio {
   private conexao?: Promise<IDBPDatabase<Esquema>>;
   private urls = new Map<string, string>();
+  /** Procura na nuvem uma foto que não está no aparelho. */
+  buscarFoto?: (fotoId: string, tamanho: TamanhoFoto) => Promise<Blob | null>;
 
   private db() {
-    this.conexao ??= openDB<Esquema>("meu-rebanho", 1, {
-      upgrade(db) {
+    this.conexao ??= openDB<Esquema>("meu-rebanho", 2, {
+      upgrade(db, versaoAntiga) {
+        // Quem já usava o app só ganha a tabela nova; o resto não é tocado.
+        db.createObjectStore("pendentes", { keyPath: "chave" });
+        if (versaoAntiga >= 1) return;
         db.createObjectStore("animais", { keyPath: "id" });
         db.createObjectStore("pesagens", { keyPath: "id" }).createIndex("animalId", "animalId");
         db.createObjectStore("movimentos", { keyPath: "id" }).createIndex("animalId", "animalId");
@@ -56,6 +130,11 @@ export class RepositorioIndexedDB implements Repositorio {
       terminated: () => {
         this.conexao = undefined;
       },
+      // Uma versão mais nova do app abriu em outra aba: libera o banco para ela.
+      blocking: (_atual, _nova, evento) => {
+        this.conexao = undefined;
+        (evento.target as IDBDatabase).close();
+      },
     });
     this.conexao.catch(() => {
       this.conexao = undefined;
@@ -64,11 +143,11 @@ export class RepositorioIndexedDB implements Repositorio {
   }
 
   /** Executa tudo em uma transação só: qualquer erro desfaz o conjunto. */
-  private async gravar<T>(acao: (tx: Transacao) => Promise<T>): Promise<T> {
+  private async gravar<T>(acao: (g: Gravacao) => Promise<T>): Promise<T> {
     const db = await this.db();
     const tx = db.transaction([...TABELAS], "readwrite");
     try {
-      const resultado = await acao(tx);
+      const resultado = await acao(new Gravacao(tx, Boolean(await tx.objectStore("config").get(CONTA))));
       await tx.done;
       return resultado;
     } catch (erro) {
@@ -96,7 +175,7 @@ export class RepositorioIndexedDB implements Repositorio {
   }
 
   async salvarNomeFazenda(nome: string) {
-    await (await this.db()).put("config", nome.trim(), "nomeFazenda");
+    await this.gravar((g) => g.salvarNomeFazenda(nome.trim()));
   }
 
   /** Dois animais no rebanho não podem ter o mesmo brinco; quem saiu libera o número. */
@@ -114,7 +193,8 @@ export class RepositorioIndexedDB implements Repositorio {
   }
 
   async registrarEntrada(e: NovaEntrada) {
-    return this.gravar(async (tx) => {
+    return this.gravar(async (g) => {
+      const { tx } = g;
       const numero = e.numero.trim();
       await this.exigirNumeroLivre(tx, numero);
       const criadoEm = Date.now();
@@ -129,9 +209,9 @@ export class RepositorioIndexedDB implements Repositorio {
         criadoEm,
       };
       const movimentoId = novoId();
-      if (e.foto && animal.fotoId) await tx.objectStore("fotos").put({ id: animal.fotoId, ...e.foto });
-      await tx.objectStore("animais").put(animal);
-      await tx.objectStore("movimentos").put({
+      if (e.foto && animal.fotoId) await g.salvar("fotos", { id: animal.fotoId, ...e.foto });
+      await g.salvar("animais", animal);
+      await g.salvar("movimentos", {
         id: movimentoId,
         animalId: animal.id,
         tipo: "entrada",
@@ -141,7 +221,7 @@ export class RepositorioIndexedDB implements Repositorio {
         valor: e.valor,
         criadoEm,
       });
-      await tx.objectStore("pesagens").put({
+      await g.salvar("pesagens", {
         id: novoId(),
         animalId: animal.id,
         data: e.data,
@@ -154,7 +234,8 @@ export class RepositorioIndexedDB implements Repositorio {
   }
 
   async registrarSaida(s: NovaSaida) {
-    await this.gravar(async (tx) => {
+    await this.gravar(async (g) => {
+      const { tx } = g;
       const criadoEm = Date.now();
       for (const { id, pesoKg } of s.animais) {
         const animal = await tx.objectStore("animais").get(id);
@@ -167,7 +248,7 @@ export class RepositorioIndexedDB implements Repositorio {
           throw new ErroDeRegra(`O animal ${animal.numero} só entrou em ${formatarData(entrada.data)}.`);
 
         const movimentoId = novoId();
-        await tx.objectStore("movimentos").put({
+        await g.salvar("movimentos", {
           id: movimentoId,
           animalId: id,
           tipo: "saida",
@@ -179,44 +260,45 @@ export class RepositorioIndexedDB implements Repositorio {
           criadoEm,
         });
         if (pesoKg !== undefined)
-          await tx
-            .objectStore("pesagens")
-            .put({ id: novoId(), animalId: id, data: s.data, pesoKg, criadoEm, movimentoId });
+          await g.salvar("pesagens", { id: novoId(), animalId: id, data: s.data, pesoKg, criadoEm, movimentoId });
       }
     });
   }
 
   async desfazerSaida(movimentoId: string) {
-    await this.gravar(async (tx) => {
+    await this.gravar(async (g) => {
+      const { tx } = g;
       const mov = await tx.objectStore("movimentos").get(movimentoId);
       if (mov?.tipo !== "saida") throw new ErroDeRegra("Saída não encontrada.");
       const animal = await tx.objectStore("animais").get(mov.animalId);
       if (!animal) throw new ErroDeRegra("Animal não encontrado.");
       await this.exigirNumeroLivre(tx, animal.numero, animal.id);
-      await tx.objectStore("movimentos").delete(movimentoId);
+      await g.apagar("movimentos", movimentoId);
       const pesagens = await tx.objectStore("pesagens").index("animalId").getAll(animal.id);
       for (const p of pesagens)
-        if (p.movimentoId === movimentoId) await tx.objectStore("pesagens").delete(p.id);
+        if (p.movimentoId === movimentoId) await g.apagar("pesagens", p.id);
     });
   }
 
   async registrarPesagem(p: { animalId: string; data: Dia; pesoKg: number }) {
-    await this.gravar(async (tx) => {
+    await this.gravar(async (g) => {
+      const { tx } = g;
       if (!(await tx.objectStore("animais").get(p.animalId))) throw new ErroDeRegra("Animal não encontrado.");
       const movimentos = await tx.objectStore("movimentos").index("animalId").getAll(p.animalId);
       const entrada = movimentos.find((m) => m.tipo === "entrada");
       if (entrada && p.data < entrada.data)
         throw new ErroDeRegra(`Este animal só entrou em ${formatarData(entrada.data)}.`);
-      await tx.objectStore("pesagens").put({ id: novoId(), criadoEm: Date.now(), ...p });
+      await g.salvar("pesagens", { id: novoId(), criadoEm: Date.now(), ...p });
     });
   }
 
   async excluirPesagem(id: string) {
-    await (await this.db()).delete("pesagens", id);
+    await this.gravar((g) => g.apagar("pesagens", id));
   }
 
   async atualizarAnimal(id: string, dados: DadosAnimal, foto?: FotoPronta | null) {
-    await this.gravar(async (tx) => {
+    await this.gravar(async (g) => {
+      const { tx } = g;
       const atual = await tx.objectStore("animais").get(id);
       if (!atual) throw new ErroDeRegra("Animal não encontrado.");
       const movimentos = await tx.objectStore("movimentos").index("animalId").getAll(id);
@@ -225,27 +307,30 @@ export class RepositorioIndexedDB implements Repositorio {
 
       let fotoId = atual.fotoId;
       if (foto !== undefined) {
+        // Na nuvem a antiga fica: outro aparelho pode ter editado o animal depois, ainda com ela.
         if (fotoId) await tx.objectStore("fotos").delete(fotoId);
         fotoId = foto ? novoId() : undefined;
-        if (foto && fotoId) await tx.objectStore("fotos").put({ id: fotoId, ...foto });
+        if (foto && fotoId) await g.salvar("fotos", { id: fotoId, ...foto });
       }
-      await tx.objectStore("animais").put({ ...atual, ...dados, numero, fotoId });
+      await g.salvar("animais", { ...atual, ...dados, numero, fotoId });
     });
   }
 
-  private async apagarAnimal(tx: Transacao, animal: Animal) {
+  private async apagarAnimal(g: Gravacao, animal: Animal) {
+    const { tx } = g;
     for (const tabela of ["pesagens", "movimentos"] as const) {
       const ids = await tx.objectStore(tabela).index("animalId").getAllKeys(animal.id);
-      for (const id of ids) await tx.objectStore(tabela).delete(id);
+      for (const id of ids) await g.apagar(tabela, id);
     }
-    if (animal.fotoId) await tx.objectStore("fotos").delete(animal.fotoId);
-    await tx.objectStore("animais").delete(animal.id);
+    if (animal.fotoId) await g.apagar("fotos", animal.fotoId);
+    await g.apagar("animais", animal.id);
   }
 
   async excluirAnimal(id: string) {
-    await this.gravar(async (tx) => {
+    await this.gravar(async (g) => {
+      const { tx } = g;
       const animal = await tx.objectStore("animais").get(id);
-      if (animal) await this.apagarAnimal(tx, animal);
+      if (animal) await this.apagarAnimal(g, animal);
     });
   }
 
@@ -254,9 +339,14 @@ export class RepositorioIndexedDB implements Repositorio {
     const pronta = this.urls.get(chave);
     if (pronta) return pronta;
     const foto = await (await this.db()).get("fotos", fotoId);
-    if (!foto) return null;
+    const blob = foto?.[tamanho] ?? (await this.buscarFoto?.(fotoId, tamanho));
+    if (!blob) {
+      // Sem internet, a miniatura serve no lugar da foto grande, mas só desta vez.
+      const outra = foto?.mini ?? foto?.grande;
+      return outra ? URL.createObjectURL(outra) : null;
+    }
     // Outra chamada pode ter criado o endereço enquanto esta lia o banco.
-    const url = this.urls.get(chave) ?? URL.createObjectURL(foto[tamanho]);
+    const url = this.urls.get(chave) ?? URL.createObjectURL(blob);
     this.urls.set(chave, url);
     return url;
   }
@@ -273,8 +363,10 @@ export class RepositorioIndexedDB implements Repositorio {
     let primeira = true;
     for (const id of await db.getAllKeys("fotos")) {
       const foto = await db.get("fotos", id);
-      if (!foto) continue;
-      const [grande, mini] = await Promise.all([paraDataUrl(foto.grande), paraDataUrl(foto.mini)]);
+      if (foto && !foto.grande) foto.grande = (await this.buscarFoto?.(id, "grande")) ?? undefined;
+      const algum = foto?.grande ?? foto?.mini;
+      if (!foto || !algum) continue;
+      const [grande, mini] = await Promise.all([paraDataUrl(foto.grande ?? algum), paraDataUrl(foto.mini ?? algum)]);
       partes.push(new Blob([(primeira ? "" : ",") + JSON.stringify({ id, grande, mini })]));
       primeira = false;
     }
@@ -288,16 +380,43 @@ export class RepositorioIndexedDB implements Repositorio {
     for (const f of backup.fotos)
       fotos.push({ id: f.id, grande: deDataUrl(f.grande), mini: deDataUrl(f.mini) });
 
-    await this.gravar(async (tx) => {
-      for (const t of TABELAS) await tx.objectStore(t).clear();
+    // Os ids são trocados: na nuvem, os que forem apagados aqui não podem voltar a existir.
+    const ids = new Map<string, string>();
+    const trocar = (id: string) => {
+      const novo = ids.get(id) ?? novoId();
+      ids.set(id, novo);
+      return novo;
+    };
+
+    await this.gravar(async (g) => {
+      for (const t of [...SINCRONIZADAS, "fotos"] as const)
+        for (const id of await g.tx.objectStore(t).getAllKeys()) await g.apagar(t, id);
+
       const { animais, pesagens, movimentos, nomeFazenda } = backup.estado;
-      for (const a of animais) await tx.objectStore("animais").put(a);
-      for (const p of pesagens) await tx.objectStore("pesagens").put(p);
-      for (const m of movimentos) await tx.objectStore("movimentos").put(m);
-      for (const f of fotos) await tx.objectStore("fotos").put(f);
-      await tx.objectStore("config").put(nomeFazenda, "nomeFazenda");
-      await tx.objectStore("config").put("sim", EXEMPLOS_MOSTRADOS);
+      const ligado = Boolean(await g.tx.objectStore("config").get(CONTA));
+      const valem = animais.filter((a) => !(ligado && a.exemplo));
+      const donos = new Set(valem.map((a) => a.id));
+      const usadas = new Set(valem.map((a) => a.fotoId));
+      for (const f of fotos) if (usadas.has(f.id)) await g.salvar("fotos", { ...f, id: trocar(f.id) });
+      for (const a of valem)
+        await g.salvar("animais", { ...a, id: trocar(a.id), fotoId: a.fotoId && trocar(a.fotoId) });
+      for (const m of movimentos)
+        if (donos.has(m.animalId)) await g.salvar("movimentos", { ...m, id: trocar(m.id), animalId: trocar(m.animalId) });
+      for (const p of pesagens)
+        if (donos.has(p.animalId))
+          await g.salvar("pesagens", {
+            ...p,
+            id: trocar(p.id),
+            animalId: trocar(p.animalId),
+            movimentoId: p.movimentoId && trocar(p.movimentoId),
+          });
+      await g.salvarNomeFazenda(nomeFazenda);
+      await g.tx.objectStore("config").put("sim", EXEMPLOS_MOSTRADOS);
     });
+    this.esquecerUrls();
+  }
+
+  private esquecerUrls() {
     for (const url of this.urls.values()) URL.revokeObjectURL(url);
     this.urls.clear();
   }
@@ -311,7 +430,9 @@ export class RepositorioIndexedDB implements Repositorio {
 
   async incluirExemplos() {
     const { animais, pesagens, movimentos, fotos } = await criarExemplos();
-    await this.gravar(async (tx) => {
+    await this.gravar(async ({ tx }) => {
+      if (await tx.objectStore("config").get(CONTA))
+        throw new ErroDeRegra("Os exemplos não podem ser incluídos em uma fazenda de verdade.");
       if ((await tx.objectStore("animais").count()) > 0)
         throw new ErroDeRegra("Os exemplos só podem ser incluídos com o rebanho vazio.");
       for (const a of animais) await tx.objectStore("animais").put(a);
@@ -322,8 +443,169 @@ export class RepositorioIndexedDB implements Repositorio {
   }
 
   async removerExemplos() {
-    await this.gravar(async (tx) => {
-      for (const a of await tx.objectStore("animais").getAll()) if (a.exemplo) await this.apagarAnimal(tx, a);
+    await this.gravar((g) => this.apagarExemplos(g));
+  }
+
+  private async apagarExemplos(g: Gravacao) {
+    for (const a of await g.tx.objectStore("animais").getAll()) if (a.exemplo) await this.apagarAnimal(g, a);
+  }
+
+  // Daqui para baixo, o que o Sincronizador usa.
+
+  async conta(): Promise<Conta | null> {
+    const conta = await (await this.db()).get("config", CONTA);
+    return conta ? JSON.parse(conta) : null;
+  }
+
+  /**
+   * Liga este aparelho a uma fazenda da nuvem. O que já estava cadastrado aqui entra
+   * na fila e se soma ao que a fazenda tiver; só os exemplos são apagados.
+   */
+  async ligarConta(conta: Conta) {
+    await this.gravar(async ({ tx }) => {
+      const config = tx.objectStore("config");
+      const texto = await config.get(CONTA);
+      const anterior: Conta | null = texto ? JSON.parse(texto) : null;
+      if (anterior?.fazendaId !== conta.fazendaId) {
+        if (anterior) {
+          // Tudo daqui é da outra fazenda e já está na nuvem.
+          if ((await tx.objectStore("pendentes").count()) > 0)
+            throw new ErroDeRegra(
+              `Este aparelho tem registros de outra fazenda que ainda não foram enviados. Entre com ${anterior.email} para enviar.`
+            );
+          for (const t of [...SINCRONIZADAS, "fotos"] as const) await tx.objectStore(t).clear();
+        }
+        const g = new Gravacao(tx, true);
+        await this.apagarExemplos(new Gravacao(tx, false));
+        for (const t of [...SINCRONIZADAS, "fotos"] as const)
+          for (const id of await tx.objectStore(t).getAllKeys()) await g.marcar(t, id, false);
+        await config.put("0", VERSAO);
+        await config.put("sim", EXEMPLOS_MOSTRADOS);
+      }
+      await config.put(JSON.stringify(conta), CONTA);
+    });
+    this.esquecerUrls();
+  }
+
+  async contarFila() {
+    const fila = await (await this.db()).getAll("pendentes");
+    const recusados = fila.filter((p) => p.recusado).length;
+    return { pendentes: fila.length - recusados, recusados };
+  }
+
+  async lerFila(limite: number): Promise<Lote | null> {
+    const tx = (await this.db()).transaction(TABELAS);
+    const [conta, versao, nome, todos] = await Promise.all([
+      tx.objectStore("config").get(CONTA),
+      tx.objectStore("config").get(VERSAO),
+      tx.objectStore("config").get("nomeFazenda"),
+      tx.objectStore("pendentes").getAll(),
+    ]);
+    if (!conta) return null;
+    // Exclusões antes, e animais antes do que depende deles, também entre um lote e outro.
+    const ordem = (p: Pendente) =>
+      (p.excluido ? 0 : 10) + (SINCRONIZADAS as readonly string[]).indexOf(p.tabela);
+    const fila = todos.filter((p) => !p.recusado && p.tabela !== "fotos").sort((a, b) => ordem(a) - ordem(b));
+    const enviados = fila.slice(0, limite);
+    const mudancas: Mudancas = { animais: [], movimentos: [], pesagens: [] };
+    for (const p of enviados) {
+      if (p.tabela === "nomeFazenda") mudancas.nomeFazenda = { nome: nome ?? "", em: p.em };
+      else if (p.tabela === "fotos") continue;
+      else if (p.excluido) mudancas[p.tabela].push({ id: p.id, excluido: true });
+      else if (p.tabela === "animais") {
+        const a = await tx.objectStore("animais").get(p.id);
+        if (a) mudancas.animais.push({ ...a, atualizadoEm: p.em });
+      } else if (p.tabela === "movimentos") {
+        const m = await tx.objectStore("movimentos").get(p.id);
+        if (m) mudancas.movimentos.push(m);
+      } else {
+        const pesagem = await tx.objectStore("pesagens").get(p.id);
+        if (pesagem) mudancas.pesagens.push(pesagem);
+      }
+    }
+    return {
+      fazendaId: (JSON.parse(conta) as Conta).fazendaId,
+      versao: Number(versao ?? 0),
+      mudancas,
+      enviados,
+      resta: fila.length > limite,
+    };
+  }
+
+  /** Grava a resposta da nuvem. Devolve se algo mudou nas telas. */
+  async aplicarNovidades(lote: Lote, n: Novidades): Promise<boolean> {
+    return this.gravar(async ({ tx }) => {
+      const config = tx.objectStore("config");
+      const texto = await config.get(CONTA);
+      // A conta foi trocada durante o envio: a resposta é de outra fazenda.
+      if (!texto || (JSON.parse(texto) as Conta).fazendaId !== lote.fazendaId) return false;
+
+      const g = new Gravacao(tx, false);
+      const pendentes = tx.objectStore("pendentes");
+      const recusas = new Map(n.recusados.map((r) => [`${r.tabela}/${r.id}`, r.motivo]));
+      for (const p of lote.enviados) {
+        if ((await pendentes.get(p.chave))?.marca !== p.marca) continue;
+        const recusado = recusas.get(p.chave);
+        if (recusado) await pendentes.put({ ...p, recusado });
+        else await pendentes.delete(p.chave);
+      }
+
+      // Uma linha que mudou aqui durante o envio fica como está: ela vai no próximo.
+      const naFila = new Set(await pendentes.getAllKeys());
+      let mudou = false;
+      for (const tabela of SINCRONIZADAS)
+        for (const linha of n[tabela]) {
+          if (naFila.has(`${tabela}/${linha.id}`)) continue;
+          mudou = true;
+          const animal = tabela === "animais" ? await tx.objectStore("animais").get(linha.id) : undefined;
+          if (foiExcluido(linha)) {
+            if (animal) await this.apagarAnimal(g, animal);
+            else await g.apagar(tabela, linha.id);
+          } else {
+            if (animal?.fotoId && animal.fotoId !== (linha as Animal).fotoId)
+              await g.apagar("fotos", animal.fotoId);
+            await g.salvar(tabela, linha);
+          }
+        }
+      if (!naFila.has("nomeFazenda/") && (await config.get("nomeFazenda")) !== n.nomeFazenda) {
+        mudou = true;
+        await config.put(n.nomeFazenda, "nomeFazenda");
+      }
+      await config.put(String(n.versao), VERSAO);
+      return mudou;
+    });
+  }
+
+  async filaDeFotos(): Promise<Pendente[]> {
+    return (await (await this.db()).getAll("pendentes")).filter((p) => p.tabela === "fotos");
+  }
+
+  async tirarDaFila(item: Pendente) {
+    await this.gravar(async ({ tx }) => {
+      const pendentes = tx.objectStore("pendentes");
+      if ((await pendentes.get(item.chave))?.marca === item.marca) await pendentes.delete(item.chave);
+    });
+  }
+
+  async lerFoto(id: string) {
+    return (await this.db()).get("fotos", id);
+  }
+
+  async fotosSemMiniatura(): Promise<string[]> {
+    const tx = (await this.db()).transaction(["animais", "fotos"]);
+    const faltam: string[] = [];
+    for (const { fotoId } of await tx.objectStore("animais").getAll())
+      if (fotoId && !(await tx.objectStore("fotos").get(fotoId))?.mini) faltam.push(fotoId);
+    return faltam;
+  }
+
+  /** Guarda uma foto que veio da nuvem, se algum animal ainda a usa. */
+  async guardarFoto(id: string, tamanho: TamanhoFoto, blob: Blob) {
+    await this.gravar(async ({ tx }) => {
+      const animais = await tx.objectStore("animais").getAll();
+      if (!animais.some((a) => a.fotoId === id)) return;
+      const atual = await tx.objectStore("fotos").get(id);
+      await tx.objectStore("fotos").put({ ...atual, id, [tamanho]: blob });
     });
   }
 }

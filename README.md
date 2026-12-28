@@ -11,6 +11,7 @@ npm run build      # gera o site em out/, com o service worker
 npm start          # serve a pasta out/ para testar o PWA
 npm run lint
 npm run typecheck
+npm test             # banco em memória e celulares simulados
 ```
 
 O service worker só é ativado na versão de produção (`npm run build`).
@@ -21,24 +22,35 @@ O `netlify.toml` já traz comando, pasta e cabeçalhos. Conecte o repositório n
 
 ## Onde ficam os dados
 
-Hoje, no próprio aparelho (IndexedDB). Cada celular tem os seus dados, e limpar os dados do navegador apaga tudo. A cópia de segurança fica em Ajustes.
+As telas leem e gravam sempre no aparelho (IndexedDB), com ou sem internet. Quem entra em uma conta tem também uma cópia no Neon, dividida com os outros aparelhos da fazenda. Sem conta, os dados ficam só no aparelho.
 
-## Ligar um banco de dados
+| Peça | Arquivo |
+| --- | --- |
+| Contrato das telas | `src/lib/dados/repositorio.ts` |
+| Dados no aparelho e fila de envio | `src/lib/dados/indexeddb.ts` |
+| Envio e recebimento | `src/lib/dados/sincronizador.ts` |
+| Login, banco e fotos no Neon | `src/lib/dados/nuvem.ts` |
+| Tabelas, regras e permissões | `banco/esquema.sql` |
+| Endereços temporários das fotos | `banco/funcao-fotos/index.mjs` |
 
-As telas só conhecem a interface `Repositorio`:
+Quando dois aparelhos mexem na mesma coisa sem internet:
 
-1. Crie `src/lib/dados/<banco>.ts` com uma classe que implementa `src/lib/dados/repositorio.ts`.
-2. Troque a implementação em `src/lib/dados/index.ts`.
+- exclusão ganha de edição;
+- entre duas edições do mesmo animal, vale a mais recente;
+- vale a primeira saída que chegar à nuvem;
+- dois animais com o mesmo número são aceitos, e a tela inicial avisa para corrigir.
 
-Os tipos em `src/lib/tipos.ts` já correspondem às tabelas: `animais`, `pesagens`, `movimentos` e as fotos (use um serviço de arquivos e devolva a URL em `urlDaFoto`). Peso atual, ganho diário e situação do animal são calculados a partir de pesagens e movimentos, então não precisam de coluna.
+## O projeto no Neon
 
-Repita no banco as regras que hoje estão em `indexeddb.ts`:
+Projeto `meu-rebanho`, em `us-east-1`, com Neon Auth (e-mail e senha), Data API, bucket privado `fotos` e a função `fotos`. O navegador chama `/api/...` no próprio site e o `netlify.toml` repassa para o Neon. Não há segredo no código: as tabelas são fechadas e só as funções de `banco/esquema.sql` respondem, depois de conferir quem é a pessoa.
 
-- o número é único entre os animais que estão na fazenda;
-- cada animal tem no máximo uma saída, com data igual ou posterior à entrada;
-- a saída em lote é uma transação só.
+O `esquema.sql` já foi aplicado. Mudanças no banco precisam ser aplicadas no Neon e copiadas para esse arquivo, que os testes usam.
 
-Antes de publicar com um banco, inclua login e restrinja o acesso por fazenda. Hoje o app não tem login, porque os dados não saem do aparelho. O uso sem internet também precisará de uma fila de sincronização.
+Para publicar a função de fotos: `neon functions deploy fotos --src banco/funcao-fotos/index.mjs --config-var DATA_API_URL=<endereço da Data API>`.
+
+Se o domínio do site mudar, inclua o novo em Neon Auth, nos domínios confiáveis.
+
+Para testar o login na sua máquina, use `netlify dev`, que aplica os repasses do `netlify.toml`. O `npm run dev` abre o app sem a nuvem.
 
 ## Sair do modo estático
 

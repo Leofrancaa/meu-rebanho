@@ -3,6 +3,7 @@
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  CloudOff,
   History,
   House,
   LayoutList,
@@ -15,7 +16,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Cabeca } from "./Cabeca";
-import { useDados } from "./Dados";
+import { useDados, useNuvem } from "./Dados";
 import { classeBotao } from "./Botao";
 import { Folha } from "./Folha";
 import { registrarServiceWorker, useAtualizar, useOnline } from "./pwa";
@@ -43,6 +44,7 @@ export function BotoesRegistrar({ aoEscolher }: { aoEscolher?: () => void }) {
 export function Casca({ children }: { children: React.ReactNode }) {
   const rota = usePathname().replace(/\/$/, "") || "/";
   const { nomeFazenda, situacao } = useDados();
+  const { situacao: nuvemEsta } = useNuvem();
   const [registrar, setRegistrar] = useState(false);
   const atualizar = useAtualizar();
   const online = useOnline();
@@ -51,7 +53,7 @@ export function Casca({ children }: { children: React.ReactNode }) {
 
   useEffect(() => void registrarServiceWorker(), []);
 
-  const ativo = (href: string) => rota === href || (href === "/rebanho" && rota === "/animal");
+  const ativo = (href: string) => rota === href || (href === "/rebanho" && rota === "/animal") || (href === "/ajustes" && rota === "/conta");
 
   return (
     <div className="lg:pl-64">
@@ -82,6 +84,15 @@ export function Casca({ children }: { children: React.ReactNode }) {
         <p className="flex items-center justify-center gap-2 bg-tinta px-4 pt-[calc(env(safe-area-inset-top)+0.5rem)] pb-2 text-[0.9375rem] font-medium text-white">
           <WifiOff className="size-4 shrink-0" aria-hidden /> Sem internet. Pode continuar usando normalmente.
         </p>
+      )}
+
+      {online && nuvemEsta === "semSessao" && rota !== "/conta" && (
+        <Link
+          href="/conta"
+          className="flex items-center justify-center gap-2 bg-tinta px-4 pt-[calc(env(safe-area-inset-top)+0.75rem)] pb-3 text-[0.9375rem] font-medium text-white underline underline-offset-4"
+        >
+          <CloudOff className="size-4 shrink-0" aria-hidden /> Entre de novo para enviar seus registros
+        </Link>
       )}
 
       <main className={formulario ? "pb-8" : "pb-32 lg:pb-12"}>

@@ -23,3 +23,23 @@
     X-Content-Type-Options = "nosniff"
     X-Frame-Options = "DENY"
     Referrer-Policy = "strict-origin-when-cross-origin"
+
+# O navegador só fala com o próprio site, e a Netlify repassa para o Neon. Sem
+# isso o Safari do iPhone bloquearia o cookie do login. Nada aqui é segredo.
+[[redirects]]
+  from = "/api/auth/*"
+  to = "https://ep-solitary-bird-bmgdjmcz.neonauth.c-18.us-east-1.aws.neon.tech/neondb/auth/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/banco/*"
+  to = "https://ep-solitary-bird-bmgdjmcz.apirest.c-18.us-east-1.aws.neon.tech/neondb/rest/v1/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/fotos"
+  to = "https://br-aged-sea-bmocwdjv-fotos.compute.c-18.us-east-1.aws.neon.tech/"
+  status = 200
+  force = true

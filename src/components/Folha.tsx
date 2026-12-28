@@ -58,12 +58,13 @@ interface PropsConfirmar {
   titulo: string;
   texto: string;
   acao: string;
+  tom?: React.ComponentProps<typeof Botao>["tom"];
   ocupado?: boolean;
   aoConfirmar: () => void;
   aoFechar: () => void;
 }
 
-export function Confirmar({ titulo, texto, acao, ocupado, aoConfirmar, aoFechar }: PropsConfirmar) {
+export function Confirmar({ titulo, texto, acao, tom = "perigo", ocupado, aoConfirmar, aoFechar }: PropsConfirmar) {
   return (
     <Folha titulo={titulo} aoFechar={aoFechar}>
       <p className="text-suave">{texto}</p>
@@ -71,7 +72,7 @@ export function Confirmar({ titulo, texto, acao, ocupado, aoConfirmar, aoFechar 
         <Botao tom="neutro" onClick={aoFechar}>
           Cancelar
         </Botao>
-        <Botao tom="perigo" disabled={ocupado} onClick={aoConfirmar}>
+        <Botao tom={tom} disabled={ocupado} onClick={aoConfirmar}>
           {acao}
         </Botao>
       </div>
