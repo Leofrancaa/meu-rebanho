@@ -12,7 +12,8 @@ import { GraficoMovimento } from "@/components/Graficos";
 import { ItemMovimento } from "@/components/ItemMovimento";
 import { Carregando } from "@/components/Pagina";
 import { useInstalar } from "@/components/pwa";
-import { formatarArrobas, formatarKg, formatarNumero, normalizar } from "@/lib/formato";
+import { formatarArrobas, formatarKg, formatarNumero, formatarReais, normalizar, plural } from "@/lib/formato";
+import { calcularSaldo } from "@/lib/saldo";
 
 export function TelaInicio() {
   const { situacao, nomeFazenda, animais, rebanho, movimentos } = useDados();
@@ -81,6 +82,7 @@ export function TelaInicio() {
             {temExemplos && <AvisoExemplos />}
             <NumerosRepetidos />
             {animais.some((a) => !a.exemplo) && <ConviteNuvem />}
+            <Saldo />
             <div className="mt-6 grid items-start gap-6 lg:grid-cols-2">
               <section>
                 <h2 className="mb-3 text-xl font-bold">Últimos 6 meses</h2>
@@ -108,6 +110,37 @@ export function TelaInicio() {
         )}
       </div>
     </>
+  );
+}
+
+function Saldo() {
+  const { movimentos } = useDados();
+  const { recebido, pago, saldo, semValor } = calcularSaldo(movimentos);
+  return (
+    <section className="mt-6">
+      <h2 className="mb-3 text-xl font-bold">Saldo</h2>
+      <div className="cartao flex flex-wrap items-end justify-between gap-x-10 gap-y-4 p-4 sm:p-5">
+        <div>
+          <p className="text-4xl leading-tight font-bold tabular-nums">{formatarReais(saldo)}</p>
+          <p className="text-suave">Saídas menos entradas, desde o primeiro registro</p>
+        </div>
+        <dl className="flex flex-wrap gap-x-8 gap-y-3">
+          <div>
+            <dt className="text-suave">Recebido nas saídas</dt>
+            <dd className="text-xl font-bold tabular-nums">{formatarReais(recebido)}</dd>
+          </div>
+          <div>
+            <dt className="text-suave">Pago nas entradas</dt>
+            <dd className="text-xl font-bold tabular-nums">{formatarReais(pago)}</dd>
+          </div>
+        </dl>
+        {semValor > 0 && (
+          <p className="w-full border-t border-linha pt-3 text-[0.9375rem] text-suave">
+            {plural(semValor, "compra ou venda sem valor ficou", "compras ou vendas sem valor ficaram")} fora da conta.
+          </p>
+        )}
+      </div>
+    </section>
   );
 }
 

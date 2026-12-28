@@ -8,6 +8,7 @@ import { ItemMovimento } from "@/components/ItemMovimento";
 import { Carregando, Pagina } from "@/components/Pagina";
 import { baixarPlanilha } from "@/lib/arquivo";
 import { deDia, formatarReais, plural } from "@/lib/formato";
+import { calcularSaldo } from "@/lib/saldo";
 
 const FILTROS = [
   ["", "Tudo"],
@@ -15,8 +16,6 @@ const FILTROS = [
   ["saida", "Saídas"],
 ] as const;
 const POR_VEZ = 100;
-
-const somar = (ms: MovimentoComAnimal[]) => ms.reduce((s, m) => s + (m.valor ?? 0), 0);
 
 export function TelaHistorico() {
   const { situacao, movimentos } = useDados();
@@ -73,8 +72,7 @@ export function TelaHistorico() {
               entradas.length > 0 && plural(entradas.length, "entrada", "entradas"),
               saidas.length > 0 && plural(saidas.length, "saída", "saídas"),
             ];
-            const vendido = somar(saidas);
-            const pago = somar(entradas);
+            const { recebido, pago, saldo } = calcularSaldo(doMes);
             return (
               <section key={mes}>
                 <h2 className="text-lg font-bold first-letter:uppercase">
@@ -84,7 +82,8 @@ export function TelaHistorico() {
                   {[
                     ...resumo,
                     pago > 0 && `pago ${formatarReais(pago)}`,
-                    vendido > 0 && `recebido ${formatarReais(vendido)}`,
+                    recebido > 0 && `recebido ${formatarReais(recebido)}`,
+                    pago > 0 && recebido > 0 && `saldo ${formatarReais(saldo)}`,
                   ]
                     .filter(Boolean)
                     .join(" · ")}
