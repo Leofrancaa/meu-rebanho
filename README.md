@@ -24,6 +24,8 @@ O `netlify.toml` já traz comando, pasta e cabeçalhos. Conecte o repositório n
 
 As telas leem e gravam sempre no aparelho (IndexedDB), com ou sem internet. Quem entra em uma conta tem também uma cópia no Neon, dividida com os outros aparelhos da fazenda. Sem conta, os dados ficam só no aparelho.
 
+Os animais de exemplo aparecem no primeiro uso, com ou sem conta, e nunca vão para a nuvem. "Apagar exemplos" vale para o aparelho em que foi tocado.
+
 | Peça | Arquivo |
 | --- | --- |
 | Contrato das telas | `src/lib/dados/repositorio.ts` |

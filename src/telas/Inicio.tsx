@@ -81,7 +81,7 @@ export function TelaInicio() {
           <>
             {temExemplos && <AvisoExemplos />}
             <NumerosRepetidos />
-            {!temExemplos && <ConviteNuvem />}
+            {animais.some((a) => !a.exemplo) && <ConviteNuvem />}
             <Saldo />
             <div className="mt-6 grid items-start gap-6 lg:grid-cols-2">
               <section>
@@ -170,15 +170,13 @@ function Vazio() {
           Registrar entrada
         </Link>
         {!conta && (
-          <>
-            <Link href="/conta" className={classeBotao("contorno")}>
-              Já tenho conta
-            </Link>
-            <Botao tom="neutro" disabled={ocupado} onClick={exemplos}>
-              Ver com dados de exemplo
-            </Botao>
-          </>
+          <Link href="/conta" className={classeBotao("contorno")}>
+            Já tenho conta
+          </Link>
         )}
+        <Botao tom="neutro" disabled={ocupado} onClick={exemplos}>
+          Ver com dados de exemplo
+        </Botao>
       </div>
     </section>
   );
@@ -213,6 +211,7 @@ function NumerosRepetidos() {
   const vistos = new Set<string>();
   const repetidos = new Map<string, string>();
   for (const a of rebanho) {
+    if (a.exemplo) continue;
     const n = normalizar(a.numero);
     if (vistos.has(n)) repetidos.set(n, a.numero);
     vistos.add(n);

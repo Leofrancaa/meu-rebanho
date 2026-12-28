@@ -122,6 +122,50 @@ test("quem já usava a versão anterior não perde nada, e tudo sobe ao entrar n
   expect(await (await outro.local.lerFoto(fotoId))?.mini?.text()).toBe("m-vaca");
 });
 
+const exemplos = async (c: Celular) => (await c.local.carregar()).animais.filter((a) => a.exemplo);
+
+test("os exemplos continuam depois de entrar na conta e nada deles vai para a nuvem", async () => {
+  const c = await novo();
+  await c.local.prepararPrimeiroUso();
+  await c.local.registrarEntrada(entrada("9001"));
+  await c.ligar();
+  await c.local.prepararPrimeiroUso();
+  const [ex, outroEx] = (await exemplos(c)).filter((a) => a.categoria === "Vaca");
+  expect(await exemplos(c)).toHaveLength(14);
+
+  await c.local.registrarPesagem({ animalId: ex.id, data: "2027-01-10", pesoKg: 500 });
+  await c.local.excluirPesagem((await c.local.carregar()).pesagens.find((p) => p.pesoKg === 500)!.id);
+  await c.local.atualizarAnimal(ex.id, { numero: ex.numero, categoria: "Vaca" }, foto("ex"));
+  await c.local.registrarSaida({ animais: [{ id: ex.id, pesoKg: 1 }], motivo: "venda", data: "2027-01-11" });
+  const saida = (await c.local.carregar()).movimentos.find((m) => m.animalId === ex.id && m.tipo === "saida")!;
+  await c.local.desfazerSaida(saida.id);
+  await c.local.excluirAnimal(outroEx.id);
+  expect((await c.local.contarFila()).pendentes).toBe(0);
+
+  const b = await (await novo()).ligar();
+  expect(await b.numeros()).toEqual(["9001"]);
+  expect(armazem.size).toBe(0);
+  await c.local.removerExemplos();
+  await c.local.prepararPrimeiroUso();
+  expect(await c.numeros()).toEqual(["9001"]);
+  expect((await c.local.contarFila()).pendentes).toBe(0);
+});
+
+test("quem entrou na conta pela versão que apagava os exemplos recebe eles de volta uma vez", async () => {
+  const c = await novo();
+  await c.local.registrarEntrada(entrada("0101"));
+  await c.ligar();
+  const db = await openDB("meu-rebanho");
+  await db.delete("config", "exemplosNaConta");
+  db.close();
+  await c.local.prepararPrimeiroUso();
+  // O 0101 de verdade fica; o exemplo de mesmo número não entra.
+  expect(await exemplos(c)).toHaveLength(13);
+  await c.local.removerExemplos();
+  await c.local.prepararPrimeiroUso();
+  expect(await c.numeros()).toEqual(["0101"]);
+});
+
 test("sem conta nada entra na fila", async () => {
   const c = await novo();
   await c.local.registrarEntrada(entrada("1"));
@@ -281,5 +325,6 @@ test("entrar em outra fazenda só depois de enviar os registros da primeira", as
   await c.sinc.sincronizar();
   await c.local.ligarConta({ email: "x", fazendaId: f2.id, codigoConvite: "Y" });
   expect(await c.numeros()).toEqual([]);
+  expect((await c.local.carregar()).pesagens).toEqual([]);
   expect((await c.local.contarFila()).pendentes).toBe(0);
 });
