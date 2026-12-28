@@ -19,6 +19,7 @@ import { Cabeca } from "./Cabeca";
 import { useDados, useNuvem } from "./Dados";
 import { classeBotao } from "./Botao";
 import { Folha } from "./Folha";
+import { BotaoSair } from "./Sair";
 import { registrarServiceWorker, useAtualizar, useOnline } from "./pwa";
 
 const PAGINAS = [
@@ -84,6 +85,9 @@ export function Casca({ children }: { children: React.ReactNode }) {
               <Icone className="size-5" aria-hidden /> {texto}
             </Link>
           ))}
+          <BotaoSair className="flex min-h-12 items-center gap-3 rounded-xl px-3 font-semibold text-white/80 hover:bg-white/10">
+            Sair da conta
+          </BotaoSair>
         </nav>
         {/* Sobre o verde do menu, o botão verde de Entrada sumiria. */}
         <div className="mt-auto grid gap-2 [&>a:first-child]:bg-white [&>a:first-child]:text-mata [&>a:first-child]:hover:bg-broto">
