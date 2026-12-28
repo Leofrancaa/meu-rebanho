@@ -11,6 +11,7 @@ import { Botao, classeBotao } from "@/components/Botao";
 import { GraficoMovimento } from "@/components/Graficos";
 import { ItemMovimento } from "@/components/ItemMovimento";
 import { Carregando } from "@/components/Pagina";
+import { BotaoSair } from "@/components/Sair";
 import { useInstalar } from "@/components/pwa";
 import { formatarArrobas, formatarKg, formatarNumero, formatarReais, normalizar, plural } from "@/lib/formato";
 import { calcularSaldo } from "@/lib/saldo";
@@ -31,14 +32,20 @@ export function TelaInicio() {
         <div className="relative mx-auto max-w-6xl px-4 pt-[calc(env(safe-area-inset-top)+1.25rem)] pb-8 sm:px-6 lg:px-8 lg:pt-10">
           <div className="flex min-h-11 items-center justify-between gap-3">
             <h1 className="min-w-0 text-xl font-bold break-words">{nomeFazenda || "Meu Rebanho"}</h1>
-            {instalar && (
-              <button
-                onClick={instalar}
-                className="flex min-h-11 shrink-0 items-center gap-2 rounded-full bg-white/15 px-4 font-semibold hover:bg-white/25"
-              >
-                <Download className="size-5" aria-hidden /> Instalar
-              </button>
-            )}
+            <div className="flex shrink-0 gap-2">
+              {instalar && (
+                <button
+                  onClick={instalar}
+                  className="flex min-h-11 items-center gap-2 rounded-full bg-white/15 px-4 font-semibold hover:bg-white/25"
+                >
+                  <Download className="size-5" aria-hidden /> Instalar
+                </button>
+              )}
+              {/* No computador, o botão fica no menu lateral. */}
+              <BotaoSair className="flex min-h-11 items-center gap-2 rounded-full bg-white/15 px-4 font-semibold hover:bg-white/25 lg:hidden">
+                Sair
+              </BotaoSair>
+            </div>
           </div>
 
           <div className="mt-5 flex flex-wrap items-center gap-x-10 gap-y-6">

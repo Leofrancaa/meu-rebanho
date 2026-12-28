@@ -1,14 +1,13 @@
 "use client";
 
-import { Copy, LogOut, RefreshCw } from "lucide-react";
+import { Copy, RefreshCw } from "lucide-react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useState } from "react";
 import { useAviso } from "@/components/Aviso";
-import { Botao } from "@/components/Botao";
+import { Botao, classeBotao } from "@/components/Botao";
 import { useDados, useNuvem } from "@/components/Dados";
-import { Confirmar } from "@/components/Folha";
 import { Carregando, Pagina } from "@/components/Pagina";
-import { sairDaConta, sincronizador } from "@/lib/dados";
+import { BotaoSair } from "@/components/Sair";
+import { sincronizador } from "@/lib/dados";
 import { plural } from "@/lib/formato";
 import { NovaSenha, useExecutar } from "./Acesso";
 
@@ -24,7 +23,7 @@ export function TelaConta() {
       ) : token ? (
         <NovaSenha {...props} token={token} aoTrocar={() => router.replace("/conta")} />
       ) : (
-        <Ligada {...props} />
+        <Ligada />
       )}
     </Pagina>
   );
@@ -37,11 +36,10 @@ const SITUACOES = {
   erro: "O envio falhou. Vamos tentar de novo em um minuto. Seus registros continuam neste aparelho.",
 };
 
-function Ligada({ ocupado, executar }: ReturnType<typeof useExecutar>) {
+function Ligada() {
   const { conta, situacao, pendentes, recusados } = useNuvem();
   const { nomeFazenda } = useDados();
   const avisar = useAviso();
-  const [sair, setSair] = useState(false);
 
   if (!conta) return null;
 
@@ -95,23 +93,7 @@ function Ligada({ ocupado, executar }: ReturnType<typeof useExecutar>) {
         </Botao>
       </section>
 
-      <Botao tom="neutro" disabled={ocupado} onClick={() => setSair(true)}>
-        <LogOut className="size-5" aria-hidden /> Sair da conta
-      </Botao>
-      {sair && (
-        <Confirmar
-          titulo="Sair da conta?"
-          texto="O rebanho continua guardado, mas para abrir o app neste aparelho será preciso internet, usuário e senha."
-          acao="Sair"
-          ocupado={ocupado}
-          aoFechar={() => setSair(false)}
-          aoConfirmar={() =>
-            executar(async () => {
-              await sairDaConta();
-            })
-          }
-        />
-      )}
+      <BotaoSair className={classeBotao("neutro")}>Sair da conta</BotaoSair>
     </div>
   );
 }
