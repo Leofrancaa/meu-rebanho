@@ -1,10 +1,11 @@
 "use client";
 
-import { Download, HardDriveDownload, HardDriveUpload } from "lucide-react";
+import { ChevronRight, Cloud, Download, HardDriveDownload, HardDriveUpload } from "lucide-react";
+import Link from "next/link";
 import { useRef, useState } from "react";
 import { mensagemDeErro, useAviso } from "@/components/Aviso";
 import { Campo } from "@/components/Campos";
-import { useDados } from "@/components/Dados";
+import { useDados, useNuvem } from "@/components/Dados";
 import { Botao } from "@/components/Botao";
 import { Confirmar } from "@/components/Folha";
 import { Carregando, Pagina } from "@/components/Pagina";
@@ -15,6 +16,7 @@ import { AvisoExemplos } from "./Inicio";
 
 export function TelaAjustes() {
   const { situacao, nomeFazenda, animais, gravar } = useDados();
+  const { conta, situacao: nuvemEsta, pendentes } = useNuvem();
   const avisar = useAviso();
   const instalar = useInstalar();
   const seletor = useRef<HTMLInputElement>(null);
@@ -46,6 +48,23 @@ export function TelaAjustes() {
             aoSalvar={(nome) => executar(() => gravar((r) => r.salvarNomeFazenda(nome)), "Nome salvo")}
           />
 
+          <Link href="/conta" className="cartao flex items-center gap-4 p-5 hover:bg-broto">
+            <Cloud className="size-7 shrink-0 text-pasto" aria-hidden />
+            <span className="min-w-0 flex-1">
+              <span className="block text-lg font-bold">{conta ? "Conta e nuvem" : "Salvar na nuvem"}</span>
+              <span className="block break-words text-suave">
+                {!conta
+                  ? "Entre para guardar os dados e usar em mais de um aparelho."
+                  : nuvemEsta === "semSessao"
+                    ? "Entre de novo para enviar seus registros."
+                    : pendentes
+                      ? `${plural(pendentes, "registro", "registros")} para enviar`
+                      : "Tudo salvo na nuvem"}
+              </span>
+            </span>
+            <ChevronRight className="size-5 shrink-0 text-suave" aria-hidden />
+          </Link>
+
           {instalar && (
             <section className="cartao p-5">
               <h2 className="text-lg font-bold">Instalar o aplicativo</h2>
@@ -59,8 +78,9 @@ export function TelaAjustes() {
           <section className="cartao p-5">
             <h2 className="text-lg font-bold">Cópia de segurança</h2>
             <p className="mt-1 mb-4 text-suave">
-              Os dados ficam só neste aparelho. Baixe uma cópia de vez em quando e guarde em outro lugar. Ela também
-              serve para passar tudo para outro celular.
+              {conta
+                ? "Os dados já ficam na nuvem. A cópia é uma garantia a mais, para guardar onde você quiser."
+                : "Os dados ficam só neste aparelho. Baixe uma cópia de vez em quando e guarde em outro lugar. Ela também serve para passar tudo para outro celular."}
             </p>
             <div className="grid gap-3 sm:grid-cols-2">
               <Botao
@@ -103,7 +123,7 @@ export function TelaAjustes() {
           titulo="Restaurar esta cópia?"
           texto={
             animais.length
-              ? `Os dados deste aparelho (${plural(animais.length, "animal", "animais")}) serão trocados pelos do arquivo ${arquivo.name}.`
+              ? `Os dados ${conta ? "da fazenda, em todos os aparelhos" : "deste aparelho"} (${plural(animais.length, "animal", "animais")}) serão trocados pelos do arquivo ${arquivo.name}.`
               : `Os dados do arquivo ${arquivo.name} serão colocados neste aparelho.`
           }
           acao="Restaurar"

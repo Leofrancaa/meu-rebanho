@@ -1,7 +1,7 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
-import { repositorio } from "@/lib/dados";
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, useSyncExternalStore } from "react";
+import { repositorio, sincronizador } from "@/lib/dados";
 import type { Animal, Entrada, Estado, Movimento, Pesagem, Saida } from "@/lib/tipos";
 
 /** Animal com tudo o que as telas precisam já calculado. */
@@ -36,6 +36,14 @@ export function useDados() {
   if (!dados) throw new Error("useDados precisa estar dentro de <DadosProvider>");
   return dados;
 }
+
+/** Situação da cópia na nuvem. */
+export const useNuvem = () =>
+  useSyncExternalStore(
+    sincronizador.assinar,
+    () => sincronizador.estado,
+    () => sincronizador.estado
+  );
 
 const MS_DIA = 86_400_000;
 const porData = (a: { data: string; criadoEm: number }, b: { data: string; criadoEm: number }) =>
@@ -111,10 +119,28 @@ export function DadosProvider({ children }: { children: React.ReactNode }) {
     return () => document.removeEventListener("visibilitychange", aoVoltar);
   }, [recarregar]);
 
+  useEffect(() => {
+    const sincronizar = () => {
+      if (document.visibilityState === "visible") void sincronizador.sincronizar();
+    };
+    sincronizador.aoReceber = () => void recarregar();
+    sincronizar();
+    const relogio = setInterval(sincronizar, 60_000);
+    window.addEventListener("online", sincronizar);
+    document.addEventListener("visibilitychange", sincronizar);
+    return () => {
+      sincronizador.aoReceber = undefined;
+      clearInterval(relogio);
+      window.removeEventListener("online", sincronizar);
+      document.removeEventListener("visibilitychange", sincronizar);
+    };
+  }, [recarregar]);
+
   const gravar = useCallback<Dados["gravar"]>(
     async (acao) => {
       const resultado = await acao(repositorio);
       await recarregar();
+      void sincronizador.sincronizar();
       // Pede ao navegador para não apagar os dados quando faltar espaço.
       void navigator.storage?.persist?.();
       return resultado;
