@@ -71,7 +71,7 @@ class Celular {
     return this;
   }
   async ligar(id = fazenda.id) {
-    await this.local.ligarConta({ email: "leo@example.com", fazendaId: id, codigoConvite: "X" });
+    await this.local.ligarConta({ usuario: "leo", fazendaId: id, codigoConvite: "X" });
     await this.sinc.sincronizar();
     return this;
   }
@@ -323,8 +323,25 @@ test("entrar em outra fazenda só depois de enviar os registros da primeira", as
   expect(await c.numeros()).toEqual(["1"]);
   c.online = true;
   await c.sinc.sincronizar();
-  await c.local.ligarConta({ email: "x", fazendaId: f2.id, codigoConvite: "Y" });
+  await c.local.ligarConta({ usuario: "x", fazendaId: f2.id, codigoConvite: "Y" });
   expect(await c.numeros()).toEqual([]);
   expect((await c.local.carregar()).pesagens).toEqual([]);
   expect((await c.local.contarFila()).pendentes).toBe(0);
+});
+
+test("sair fecha o app neste aparelho, mesmo sem internet, e entrar de novo não perde nada", async () => {
+  const c = new Celular();
+  await c.abrir();
+  await c.ligar();
+  await c.local.registrarEntrada(entrada("77"));
+  await c.local.encerrarConta();
+  c.online = false;
+  await c.sinc.sincronizar();
+  expect(c.sinc.estado).toMatchObject({ situacao: "semSessao", conta: { encerrada: true } });
+  c.online = true;
+  await c.ligar();
+  await c.sinc.sincronizar();
+  expect(c.sinc.estado.conta?.encerrada).toBeUndefined();
+  expect(c.sinc.estado).toMatchObject({ situacao: "parado", pendentes: 0 });
+  expect((await c.local.carregar()).animais.some((a) => a.numero === "77")).toBe(true);
 });

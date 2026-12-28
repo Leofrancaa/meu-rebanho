@@ -22,9 +22,9 @@ O `netlify.toml` já traz comando, pasta e cabeçalhos. Conecte o repositório n
 
 ## Onde ficam os dados
 
-As telas leem e gravam sempre no aparelho (IndexedDB), com ou sem internet. Quem entra em uma conta tem também uma cópia no Neon, dividida com os outros aparelhos da fazenda. Sem conta, os dados ficam só no aparelho.
+As telas leem e gravam sempre no aparelho (IndexedDB), com ou sem internet. O app só abre depois de entrar com nome de usuário e senha, e guarda também uma cópia no Neon, dividida com os outros aparelhos da fazenda. Quem já entrou continua usando sem internet. O que foi cadastrado antes de o app pedir conta vai junto no primeiro login.
 
-Os animais de exemplo aparecem no primeiro uso, com ou sem conta, e nunca vão para a nuvem. "Apagar exemplos" vale para o aparelho em que foi tocado.
+Os animais de exemplo aparecem no primeiro uso e nunca vão para a nuvem. "Apagar exemplos" vale para o aparelho em que foi tocado.
 
 | Peça | Arquivo |
 | --- | --- |
@@ -33,6 +33,7 @@ Os animais de exemplo aparecem no primeiro uso, com ou sem conta, e nunca vão p
 | Envio e recebimento | `src/lib/dados/sincronizador.ts` |
 | Login, banco e fotos no Neon | `src/lib/dados/nuvem.ts` |
 | Tabelas, regras e permissões | `banco/esquema.sql` |
+| Nomes de usuário | `banco/login.sql` e `banco/funcao-login/index.mjs` |
 | Endereços temporários das fotos | `banco/funcao-fotos/index.mjs` |
 
 Quando dois aparelhos mexem na mesma coisa sem internet:
@@ -44,11 +45,11 @@ Quando dois aparelhos mexem na mesma coisa sem internet:
 
 ## O projeto no Neon
 
-Projeto `meu-rebanho`, em `us-east-1`, com Neon Auth (e-mail e senha), Data API, bucket privado `fotos` e a função `fotos`. O navegador chama `/api/...` no próprio site e o `netlify.toml` repassa para o Neon. Não há segredo no código: as tabelas são fechadas e só as funções de `banco/esquema.sql` respondem, depois de conferir quem é a pessoa.
+Projeto `meu-rebanho`, em `us-east-1`, com Neon Auth (e-mail e senha), Data API, bucket privado `fotos` e as funções `fotos` e `login`. O Neon Auth só conhece e-mail, usado aqui apenas para recuperar a conta; a função `login` acha o e-mail do nome de usuário e faz o login por ele. O navegador chama `/api/...` no próprio site e o `netlify.toml` repassa para o Neon. Não há segredo no código: as tabelas são fechadas e só as funções de `banco/esquema.sql` respondem, depois de conferir quem é a pessoa.
 
-O `esquema.sql` já foi aplicado. Mudanças no banco precisam ser aplicadas no Neon e copiadas para esse arquivo, que os testes usam.
+Mudanças no banco precisam ser aplicadas no Neon e copiadas para `esquema.sql` ou `login.sql`, que os testes usam.
 
-Para publicar a função de fotos: `neon functions deploy fotos --src banco/funcao-fotos/index.mjs --config-var DATA_API_URL=<endereço da Data API>`.
+Para publicar a função de login: `neon functions deploy login --src banco/funcao-login/index.mjs`. A de fotos: `neon functions deploy fotos --src banco/funcao-fotos/index.mjs --config-var DATA_API_URL=<endereço da Data API>`.
 
 Se o domínio do site mudar, inclua o novo em Neon Auth, nos domínios confiáveis.
 

@@ -124,7 +124,7 @@ export function DadosProvider({ children }: { children: React.ReactNode }) {
       if (document.visibilityState === "visible") void sincronizador.sincronizar();
     };
     sincronizador.aoReceber = () => void recarregar();
-    sincronizar();
+    sincronizador.abrir().catch(console.error).finally(sincronizar);
     const relogio = setInterval(sincronizar, 60_000);
     window.addEventListener("online", sincronizar);
     document.addEventListener("visibilitychange", sincronizar);

@@ -39,6 +39,12 @@
   force = true
 
 [[redirects]]
+  from = "/api/login"
+  to = "https://br-aged-sea-bmocwdjv-login.compute.c-18.us-east-1.aws.neon.tech/"
+  status = 200
+  force = true
+
+[[redirects]]
   from = "/api/fotos"
   to = "https://br-aged-sea-bmocwdjv-fotos.compute.c-18.us-east-1.aws.neon.tech/"
   status = 200

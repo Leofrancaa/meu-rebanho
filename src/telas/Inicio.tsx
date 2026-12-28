@@ -6,7 +6,7 @@ import { useState } from "react";
 import { mensagemDeErro, useAviso } from "@/components/Aviso";
 import { Cabeca } from "@/components/Cabeca";
 import { BotoesRegistrar } from "@/components/Casca";
-import { useDados, useNuvem } from "@/components/Dados";
+import { useDados } from "@/components/Dados";
 import { Botao, classeBotao } from "@/components/Botao";
 import { GraficoMovimento } from "@/components/Graficos";
 import { ItemMovimento } from "@/components/ItemMovimento";
@@ -81,7 +81,6 @@ export function TelaInicio() {
           <>
             {temExemplos && <AvisoExemplos />}
             <NumerosRepetidos />
-            {animais.some((a) => !a.exemplo) && <ConviteNuvem />}
             <Saldo />
             <div className="mt-6 grid items-start gap-6 lg:grid-cols-2">
               <section>
@@ -146,7 +145,6 @@ function Saldo() {
 
 function Vazio() {
   const { gravar } = useDados();
-  const { conta } = useNuvem();
   const avisar = useAviso();
   const [ocupado, setOcupado] = useState(false);
 
@@ -169,11 +167,6 @@ function Vazio() {
         <Link href="/entrada" className={classeBotao("entrada")}>
           Registrar entrada
         </Link>
-        {!conta && (
-          <Link href="/conta" className={classeBotao("contorno")}>
-            Já tenho conta
-          </Link>
-        )}
         <Botao tom="neutro" disabled={ocupado} onClick={exemplos}>
           Ver com dados de exemplo
         </Botao>
@@ -224,19 +217,6 @@ function NumerosRepetidos() {
       </p>
       <Link href="/rebanho" className="flex min-h-11 items-center font-bold underline underline-offset-4">
         Ver o rebanho
-      </Link>
-    </div>
-  );
-}
-
-function ConviteNuvem() {
-  const { conta } = useNuvem();
-  if (conta) return null;
-  return (
-    <div className="mt-5 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded-2xl bg-broto px-4 py-2">
-      <p className="py-1 font-medium">Seus dados estão só neste aparelho.</p>
-      <Link href="/conta" className="flex min-h-11 items-center font-bold underline underline-offset-4">
-        Salvar na nuvem
       </Link>
     </div>
   );
