@@ -71,6 +71,8 @@ type Transacao = IDBPTransaction<Esquema, Tabela[], "readwrite">;
 const FORMATO_BACKUP = "meu-rebanho";
 /** Lembra que os exemplos já apareceram, para não voltarem depois de apagados. */
 const EXEMPLOS_MOSTRADOS = "exemplosMostrados";
+/** A primeira versão com nuvem apagava os exemplos ao entrar na conta. Ausente, eles voltam uma vez. */
+const EXEMPLOS_NA_CONTA = "exemplosNaConta";
 const CONTA = "conta";
 /** Última versão da fazenda que este aparelho recebeu. */
 const VERSAO = "versao";
@@ -84,6 +86,11 @@ class Gravacao {
     readonly tx: Transacao,
     private ligado: boolean
   ) {}
+
+  /** Animais de exemplo ficam só no aparelho: nada deles entra na fila. */
+  para(animal?: Animal) {
+    return animal?.exemplo ? new Gravacao(this.tx, false) : this;
+  }
 
   async salvar<T extends (typeof SINCRONIZADAS)[number] | "fotos">(tabela: T, valor: Esquema[T]["value"]) {
     await (this.tx.objectStore(tabela) as { put(v: unknown): Promise<unknown> }).put(valor);
@@ -248,7 +255,8 @@ export class RepositorioIndexedDB implements Repositorio {
           throw new ErroDeRegra(`O animal ${animal.numero} só entrou em ${formatarData(entrada.data)}.`);
 
         const movimentoId = novoId();
-        await g.salvar("movimentos", {
+        const doAnimal = g.para(animal);
+        await doAnimal.salvar("movimentos", {
           id: movimentoId,
           animalId: id,
           tipo: "saida",
@@ -260,7 +268,7 @@ export class RepositorioIndexedDB implements Repositorio {
           criadoEm,
         });
         if (pesoKg !== undefined)
-          await g.salvar("pesagens", { id: novoId(), animalId: id, data: s.data, pesoKg, criadoEm, movimentoId });
+          await doAnimal.salvar("pesagens", { id: novoId(), animalId: id, data: s.data, pesoKg, criadoEm, movimentoId });
       }
     });
   }
@@ -273,27 +281,33 @@ export class RepositorioIndexedDB implements Repositorio {
       const animal = await tx.objectStore("animais").get(mov.animalId);
       if (!animal) throw new ErroDeRegra("Animal não encontrado.");
       await this.exigirNumeroLivre(tx, animal.numero, animal.id);
-      await g.apagar("movimentos", movimentoId);
+      const doAnimal = g.para(animal);
+      await doAnimal.apagar("movimentos", movimentoId);
       const pesagens = await tx.objectStore("pesagens").index("animalId").getAll(animal.id);
       for (const p of pesagens)
-        if (p.movimentoId === movimentoId) await g.apagar("pesagens", p.id);
+        if (p.movimentoId === movimentoId) await doAnimal.apagar("pesagens", p.id);
     });
   }
 
   async registrarPesagem(p: { animalId: string; data: Dia; pesoKg: number }) {
     await this.gravar(async (g) => {
       const { tx } = g;
-      if (!(await tx.objectStore("animais").get(p.animalId))) throw new ErroDeRegra("Animal não encontrado.");
+      const animal = await tx.objectStore("animais").get(p.animalId);
+      if (!animal) throw new ErroDeRegra("Animal não encontrado.");
       const movimentos = await tx.objectStore("movimentos").index("animalId").getAll(p.animalId);
       const entrada = movimentos.find((m) => m.tipo === "entrada");
       if (entrada && p.data < entrada.data)
         throw new ErroDeRegra(`Este animal só entrou em ${formatarData(entrada.data)}.`);
-      await g.salvar("pesagens", { id: novoId(), criadoEm: Date.now(), ...p });
+      await g.para(animal).salvar("pesagens", { id: novoId(), criadoEm: Date.now(), ...p });
     });
   }
 
   async excluirPesagem(id: string) {
-    await this.gravar((g) => g.apagar("pesagens", id));
+    await this.gravar(async (g) => {
+      const pesagem = await g.tx.objectStore("pesagens").get(id);
+      if (!pesagem) return;
+      await g.para(await g.tx.objectStore("animais").get(pesagem.animalId)).apagar("pesagens", id);
+    });
   }
 
   async atualizarAnimal(id: string, dados: DadosAnimal, foto?: FotoPronta | null) {
@@ -310,13 +324,14 @@ export class RepositorioIndexedDB implements Repositorio {
         // Na nuvem a antiga fica: outro aparelho pode ter editado o animal depois, ainda com ela.
         if (fotoId) await tx.objectStore("fotos").delete(fotoId);
         fotoId = foto ? novoId() : undefined;
-        if (foto && fotoId) await g.salvar("fotos", { id: fotoId, ...foto });
+        if (foto && fotoId) await g.para(atual).salvar("fotos", { id: fotoId, ...foto });
       }
-      await g.salvar("animais", { ...atual, ...dados, numero, fotoId });
+      await g.para(atual).salvar("animais", { ...atual, ...dados, numero, fotoId });
     });
   }
 
-  private async apagarAnimal(g: Gravacao, animal: Animal) {
+  private async apagarAnimal(gravacao: Gravacao, animal: Animal) {
+    const g = gravacao.para(animal);
     const { tx } = g;
     for (const tabela of ["pesagens", "movimentos"] as const) {
       const ids = await tx.objectStore(tabela).index("animalId").getAllKeys(animal.id);
@@ -389,22 +404,23 @@ export class RepositorioIndexedDB implements Repositorio {
     };
 
     await this.gravar(async (g) => {
-      for (const t of [...SINCRONIZADAS, "fotos"] as const)
-        for (const id of await g.tx.objectStore(t).getAllKeys()) await g.apagar(t, id);
+      for (const a of await g.tx.objectStore("animais").getAll()) await this.apagarAnimal(g, a);
 
       const { animais, pesagens, movimentos, nomeFazenda } = backup.estado;
-      const ligado = Boolean(await g.tx.objectStore("config").get(CONTA));
-      const valem = animais.filter((a) => !(ligado && a.exemplo));
-      const donos = new Set(valem.map((a) => a.id));
-      const usadas = new Set(valem.map((a) => a.fotoId));
-      for (const f of fotos) if (usadas.has(f.id)) await g.salvar("fotos", { ...f, id: trocar(f.id) });
-      for (const a of valem)
-        await g.salvar("animais", { ...a, id: trocar(a.id), fotoId: a.fotoId && trocar(a.fotoId) });
+      const donos = new Map(animais.map((a) => [a.id, a]));
+      const daFoto = new Map(animais.map((a) => [a.fotoId, a]));
+      for (const f of fotos)
+        if (daFoto.has(f.id)) await g.para(daFoto.get(f.id)).salvar("fotos", { ...f, id: trocar(f.id) });
+      for (const a of animais)
+        await g.para(a).salvar("animais", { ...a, id: trocar(a.id), fotoId: a.fotoId && trocar(a.fotoId) });
       for (const m of movimentos)
-        if (donos.has(m.animalId)) await g.salvar("movimentos", { ...m, id: trocar(m.id), animalId: trocar(m.animalId) });
+        if (donos.has(m.animalId))
+          await g
+            .para(donos.get(m.animalId))
+            .salvar("movimentos", { ...m, id: trocar(m.id), animalId: trocar(m.animalId) });
       for (const p of pesagens)
         if (donos.has(p.animalId))
-          await g.salvar("pesagens", {
+          await g.para(donos.get(p.animalId)).salvar("pesagens", {
             ...p,
             id: trocar(p.id),
             animalId: trocar(p.animalId),
@@ -423,31 +439,42 @@ export class RepositorioIndexedDB implements Repositorio {
 
   async prepararPrimeiroUso() {
     const db = await this.db();
+    if ((await db.get("config", CONTA)) && !(await db.get("config", EXEMPLOS_NA_CONTA))) {
+      await this.porExemplos();
+      await db.put("config", "sim", EXEMPLOS_NA_CONTA);
+    }
     if (await db.get("config", EXEMPLOS_MOSTRADOS)) return;
     if ((await db.count("animais")) === 0) await this.incluirExemplos();
     await db.put("config", "sim", EXEMPLOS_MOSTRADOS);
   }
 
   async incluirExemplos() {
+    if ((await (await this.db()).count("animais")) > 0)
+      throw new ErroDeRegra("Os exemplos só podem ser incluídos com o rebanho vazio.");
+    await this.porExemplos();
+  }
+
+  /** Inclui os exemplos cujo número não está em uso. Eles não entram na fila da nuvem. */
+  private async porExemplos() {
     const { animais, pesagens, movimentos, fotos } = await criarExemplos();
     await this.gravar(async ({ tx }) => {
-      if (await tx.objectStore("config").get(CONTA))
-        throw new ErroDeRegra("Os exemplos não podem ser incluídos em uma fazenda de verdade.");
-      if ((await tx.objectStore("animais").count()) > 0)
-        throw new ErroDeRegra("Os exemplos só podem ser incluídos com o rebanho vazio.");
-      for (const a of animais) await tx.objectStore("animais").put(a);
-      for (const p of pesagens) await tx.objectStore("pesagens").put(p);
-      for (const m of movimentos) await tx.objectStore("movimentos").put(m);
-      for (const f of fotos) await tx.objectStore("fotos").put(f);
+      const atuais = await tx.objectStore("animais").getAll();
+      if (atuais.some((a) => a.exemplo)) return;
+      const usados = new Set(atuais.map((a) => normalizar(a.numero)));
+      const novos = animais.filter((a) => !usados.has(normalizar(a.numero)));
+      const ids = new Set(novos.map((a) => a.id));
+      const idsFotos = new Set(novos.map((a) => a.fotoId));
+      for (const a of novos) await tx.objectStore("animais").put(a);
+      for (const p of pesagens) if (ids.has(p.animalId)) await tx.objectStore("pesagens").put(p);
+      for (const m of movimentos) if (ids.has(m.animalId)) await tx.objectStore("movimentos").put(m);
+      for (const f of fotos) if (idsFotos.has(f.id)) await tx.objectStore("fotos").put(f);
     });
   }
 
   async removerExemplos() {
-    await this.gravar((g) => this.apagarExemplos(g));
-  }
-
-  private async apagarExemplos(g: Gravacao) {
-    for (const a of await g.tx.objectStore("animais").getAll()) if (a.exemplo) await this.apagarAnimal(g, a);
+    await this.gravar(async (g) => {
+      for (const a of await g.tx.objectStore("animais").getAll()) if (a.exemplo) await this.apagarAnimal(g, a);
+    });
   }
 
   // Daqui para baixo, o que o Sincronizador usa.
@@ -459,7 +486,7 @@ export class RepositorioIndexedDB implements Repositorio {
 
   /**
    * Liga este aparelho a uma fazenda da nuvem. O que já estava cadastrado aqui entra
-   * na fila e se soma ao que a fazenda tiver; só os exemplos são apagados.
+   * na fila e se soma ao que a fazenda tiver. Os exemplos continuam só no aparelho.
    */
   async ligarConta(conta: Conta) {
     await this.gravar(async ({ tx }) => {
@@ -473,12 +500,19 @@ export class RepositorioIndexedDB implements Repositorio {
             throw new ErroDeRegra(
               `Este aparelho tem registros de outra fazenda que ainda não foram enviados. Entre com ${anterior.email} para enviar.`
             );
-          for (const t of [...SINCRONIZADAS, "fotos"] as const) await tx.objectStore(t).clear();
+          const semFila = new Gravacao(tx, false);
+          for (const a of await tx.objectStore("animais").getAll())
+            if (!a.exemplo) await this.apagarAnimal(semFila, a);
         }
         const g = new Gravacao(tx, true);
-        await this.apagarExemplos(new Gravacao(tx, false));
-        for (const t of [...SINCRONIZADAS, "fotos"] as const)
-          for (const id of await tx.objectStore(t).getAllKeys()) await g.marcar(t, id, false);
+        for (const a of await tx.objectStore("animais").getAll()) {
+          if (a.exemplo) continue;
+          await g.marcar("animais", a.id, false);
+          if (a.fotoId) await g.marcar("fotos", a.fotoId, false);
+          for (const t of ["movimentos", "pesagens"] as const)
+            for (const id of await tx.objectStore(t).index("animalId").getAllKeys(a.id)) await g.marcar(t, id, false);
+        }
+        await config.put("sim", EXEMPLOS_NA_CONTA);
         await config.put("0", VERSAO);
         await config.put("sim", EXEMPLOS_MOSTRADOS);
       }
