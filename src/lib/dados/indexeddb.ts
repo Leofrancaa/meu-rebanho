@@ -228,6 +228,7 @@ export class RepositorioIndexedDB implements Repositorio {
         data: e.data,
         pesoKg: e.pesoKg,
         valor: e.valor,
+        valorArroba: e.valorArroba,
         criadoEm,
       });
       await g.salvar("pesagens", {
@@ -246,7 +247,7 @@ export class RepositorioIndexedDB implements Repositorio {
     await this.gravar(async (g) => {
       const { tx } = g;
       const criadoEm = Date.now();
-      for (const { id, pesoKg } of s.animais) {
+      for (const { id, pesoKg, valor } of s.animais) {
         const animal = await tx.objectStore("animais").get(id);
         if (!animal) throw new ErroDeRegra("Animal não encontrado.");
         const movimentos = await tx.objectStore("movimentos").index("animalId").getAll(id);
@@ -265,7 +266,8 @@ export class RepositorioIndexedDB implements Repositorio {
           motivo: s.motivo,
           data: s.data,
           pesoKg,
-          valor: s.valor,
+          valor,
+          valorArroba: s.valorArroba,
           observacao: s.observacao,
           criadoEm,
         });

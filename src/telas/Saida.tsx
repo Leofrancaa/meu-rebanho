@@ -6,11 +6,12 @@ import { useState } from "react";
 import { mensagemDeErro, useAviso } from "@/components/Aviso";
 import { Brinco } from "@/components/Brinco";
 import { Campo, Escolha } from "@/components/Campos";
+import { CamposValor } from "@/components/CamposValor";
 import { useDados } from "@/components/Dados";
 import { Botao } from "@/components/Botao";
 import { Foto } from "@/components/Foto";
 import { Carregando, Pagina } from "@/components/Pagina";
-import { formatarKg, formatarNumero, formatarReais, hoje, lerNumero, normalizar, plural } from "@/lib/formato";
+import { formatarKg, formatarNumero, formatarReais, hoje, lerNumero, normalizar, plural, valorPelaArroba } from "@/lib/formato";
 import { MOTIVOS_SAIDA, type MotivoSaida } from "@/lib/tipos";
 import { erroDaData, erroDoPeso, erroDoValor, numeroOpcional, opcional } from "@/lib/validar";
 import { combina } from "./Rebanho";
@@ -33,13 +34,22 @@ export function TelaSaida() {
   const [data, setData] = useState<string | null>(null);
   const [pesos, setPesos] = useState<Record<string, string>>({});
   const [valor, setValor] = useState("");
+  const [arroba, setArroba] = useState("");
   const [observacao, setObservacao] = useState("");
   const [conferir, setConferir] = useState(false);
   const [ocupado, setOcupado] = useState(false);
 
   const selecionados = rebanho.filter((a) => escolhidos.has(a.id));
   const temValor = motivo === "venda" || motivo === "abate";
-  const valorLido = temValor ? numeroOpcional(valor) : undefined;
+  const arrobaLida = temValor ? numeroOpcional(arroba) : undefined;
+  /** O valor digitado vale para todos; pela arroba, cada animal tem o seu, conforme o peso. */
+  const valorDe = (a: (typeof rebanho)[number]) => {
+    if (!temValor) return undefined;
+    const digitado = numeroOpcional(valor);
+    if (digitado !== undefined || arrobaLida === undefined) return digitado;
+    const kg = numeroOpcional(pesos[a.id] ?? "") ?? a.pesoAtual;
+    return kg === undefined ? undefined : valorPelaArroba(kg, arrobaLida);
+  };
 
   if (situacao === "carregando")
     return (
@@ -140,7 +150,7 @@ export function TelaSaida() {
   }
 
   const dia = data ?? hoje();
-  const erroValor = temValor ? erroDoValor(valor) : undefined;
+  const erroValor = temValor && (erroDoValor(valor) || erroDoValor(arroba));
 
   async function salvar() {
     const pesoRuim = selecionados.some((a) => erroDoPeso(pesos[a.id] ?? "", false));
@@ -153,10 +163,10 @@ export function TelaSaida() {
     try {
       await gravar((r) =>
         r.registrarSaida({
-          animais: selecionados.map((a) => ({ id: a.id, pesoKg: numeroOpcional(pesos[a.id] ?? "") })),
+          animais: selecionados.map((a) => ({ id: a.id, pesoKg: numeroOpcional(pesos[a.id] ?? ""), valor: valorDe(a) })),
           motivo,
           data: dia,
-          valor: valorLido,
+          valorArroba: arrobaLida,
           observacao: opcional(observacao),
         })
       );
@@ -173,6 +183,9 @@ export function TelaSaida() {
   }
 
   const pesoTotal = selecionados.reduce((s, a) => s + (lerNumero(pesos[a.id] ?? "") ?? a.pesoAtual ?? 0), 0);
+
+  const valores = selecionados.map(valorDe).filter((v) => v !== undefined);
+  const semPeso = arrobaLida !== undefined && !valor.trim() ? selecionados.length - valores.length : 0;
 
   return (
     <Pagina titulo="Registrar saída" voltar="/" estreita>
@@ -234,26 +247,24 @@ export function TelaSaida() {
 
         <Escolha rotulo="Por que está saindo?" opcoes={MOTIVOS} value={motivo} aoMudar={setMotivo} />
 
-        <div className={`grid gap-3 ${temValor ? "grid-cols-2" : ""}`}>
-          <Campo
-            rotulo="Data da saída"
-            type="date"
-            value={dia}
-            max={hoje()}
-            aoMudar={setData}
-            erro={conferir ? erroDaData(dia) : undefined}
+        {temValor && (
+          <CamposValor
+            arroba={arroba}
+            valor={valor}
+            aoMudarArroba={setArroba}
+            aoMudarValor={setValor}
+            conferir={conferir}
+            calculado={selecionados.length === 1 ? valorDe(selecionados[0]) : undefined}
           />
-          {temValor && (
-            <Campo
-              rotulo="Valor por cabeça"
-              value={valor}
-              aoMudar={setValor}
-              erro={conferir ? erroValor : undefined}
-              inputMode="decimal"
-              unidade="R$"
-            />
-          )}
-        </div>
+        )}
+        <Campo
+          rotulo="Data da saída"
+          type="date"
+          value={dia}
+          max={hoje()}
+          aoMudar={setData}
+          erro={conferir ? erroDaData(dia) : undefined}
+        />
         <Campo
           rotulo="Observação (opcional)"
           value={observacao}
@@ -264,8 +275,13 @@ export function TelaSaida() {
         <div>
           <p className="mb-3 flex flex-wrap justify-between gap-x-4 font-semibold">
             <span>Peso total: {formatarNumero(pesoTotal)} kg</span>
-            {valorLido !== undefined && <span>Total: {formatarReais(valorLido * selecionados.length)}</span>}
+            {valores.length > 0 && <span>Total: {formatarReais(valores.reduce((s, v) => s + v, 0))}</span>}
           </p>
+          {semPeso > 0 && (
+            <p className="mb-3 text-[0.9375rem] text-suave">
+              {plural(semPeso, "animal sem peso fica", "animais sem peso ficam")} sem valor. Digite o peso para calcular.
+            </p>
+          )}
           <Botao type="submit" tom="saida" className="w-full" disabled={ocupado}>
             {ocupado ? "Salvando..." : "Confirmar saída"}
           </Botao>

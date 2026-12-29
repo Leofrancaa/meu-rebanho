@@ -1,12 +1,21 @@
 import { ArrowDownToLine, ArrowUpFromLine } from "lucide-react";
 import Link from "next/link";
-import { formatarDataCurta, formatarKg, formatarReais } from "@/lib/formato";
+import { formatarDataCurta, formatarKg, formatarReais, formatarValorArroba } from "@/lib/formato";
 import { MOTIVOS_ENTRADA, MOTIVOS_SAIDA, type Movimento } from "@/lib/tipos";
 import { Brinco } from "./Brinco";
 import type { MovimentoComAnimal } from "./Dados";
 
 export const nomeDoMotivo = (m: Movimento) =>
   m.tipo === "entrada" ? MOTIVOS_ENTRADA[m.motivo] : MOTIVOS_SAIDA[m.motivo];
+
+/** "R$ 4.800,00 · R$ 320,00/@", com o que tiver sido informado. */
+export const textoDoValor = (m: Movimento) =>
+  [
+    m.valor !== undefined && formatarReais(m.valor),
+    m.valorArroba !== undefined && formatarValorArroba(m.valorArroba),
+  ]
+    .filter(Boolean)
+    .join(" · ");
 
 export function ItemMovimento({ movimento: m }: { movimento: MovimentoComAnimal }) {
   const entrada = m.tipo === "entrada";
@@ -23,8 +32,8 @@ export function ItemMovimento({ movimento: m }: { movimento: MovimentoComAnimal 
         <span className="block text-[0.9375rem] text-suave">
           {[formatarDataCurta(m.data), m.pesoKg !== undefined && formatarKg(m.pesoKg)].filter(Boolean).join(" · ")}
         </span>
-        {m.valor !== undefined && (
-          <span className="block text-[0.9375rem] text-suave">{formatarReais(m.valor)}</span>
+        {(m.valor !== undefined || m.valorArroba !== undefined) && (
+          <span className="block text-[0.9375rem] text-suave">{textoDoValor(m)}</span>
         )}
       </span>
       <Brinco numero={m.animal.numero} />

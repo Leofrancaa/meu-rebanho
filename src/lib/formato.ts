@@ -6,12 +6,19 @@ const reais = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL
 
 export const formatarNumero = (n: number) => numero.format(n);
 export const formatarKg = (n: number) => `${numero.format(n)} kg`;
+/** Duas casas, sem o R$: "4.363,56". */
+export const formatarCentavos = (n: number) => decimal2.format(n);
 export const formatarReais = (n: number) => reais.format(n);
 export const formatarGanho = (n: number) => `${n > 0 ? "+" : ""}${decimal2.format(n)} kg/dia`;
 
 /** 1 arroba = 15 kg de carcaça. Com 50% de rendimento, são 30 kg de peso vivo. */
 export const KG_VIVO_POR_ARROBA = 30;
 export const formatarArrobas = (kg: number) => `${numero.format(kg / KG_VIVO_POR_ARROBA)} @`;
+export const formatarValorArroba = (n: number) => `${formatarReais(n)}/@`;
+
+/** Valor por cabeça, em reais e arredondado nos centavos. */
+export const valorPelaArroba = (kg: number, valorArroba: number) =>
+  Math.round((kg / KG_VIVO_POR_ARROBA) * valorArroba * 100) / 100;
 
 export const plural = (n: number, um: string, varios: string) => `${numero.format(n)} ${n === 1 ? um : varios}`;
 
