@@ -13,9 +13,9 @@ import { Botao, classeBotao } from "@/components/Botao";
 import { Confirmar, Folha } from "@/components/Folha";
 import { Foto } from "@/components/Foto";
 import { GraficoPeso } from "@/components/Graficos";
-import { nomeDoMotivo } from "@/components/ItemMovimento";
+import { nomeDoMotivo, textoDoValor } from "@/components/ItemMovimento";
 import { Carregando, Pagina } from "@/components/Pagina";
-import { formatarArrobas, formatarData, formatarGanho, formatarKg, formatarReais, hoje, lerNumero } from "@/lib/formato";
+import { formatarArrobas, formatarData, formatarGanho, formatarKg, hoje, lerNumero } from "@/lib/formato";
 import type { FotoPronta, Pesagem } from "@/lib/tipos";
 import { erroDaData, erroDoPeso } from "@/lib/validar";
 
@@ -67,7 +67,7 @@ export function TelaAnimal() {
     ["Raça", animal.raca],
     ["Lote ou pasto", animal.lote],
     ["Entrada", entrada && `${nomeDoMotivo(entrada)} em ${formatarData(entrada.data)}`],
-    ["Valor pago", entrada?.valor === undefined ? undefined : formatarReais(entrada.valor)],
+    ["Valor pago", entrada && textoDoValor(entrada)],
     ["Observação", animal.observacao],
   ];
 
@@ -112,7 +112,7 @@ export function TelaAnimal() {
               <h2 className="text-lg font-bold">
                 Saiu em {formatarData(saida.data)}: {nomeDoMotivo(saida).toLowerCase()}
               </h2>
-              {saida.valor !== undefined && <p className="mt-1">{formatarReais(saida.valor)}</p>}
+              {textoDoValor(saida) && <p className="mt-1">{textoDoValor(saida)}</p>}
               {saida.observacao && <p className="mt-1 break-words">{saida.observacao}</p>}
               <button
                 onClick={() => setJanela({ tipo: "desfazer" })}

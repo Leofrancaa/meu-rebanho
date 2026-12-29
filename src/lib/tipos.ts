@@ -52,6 +52,8 @@ interface MovimentoBase {
   pesoKg?: number;
   /** Valor em reais, por cabeça. */
   valor?: number;
+  /** Preço da arroba negociado, em reais. */
+  valorArroba?: number;
   observacao?: string;
   criadoEm: number;
 }
@@ -73,15 +75,16 @@ export interface NovaEntrada extends DadosAnimal {
   data: Dia;
   pesoKg: number;
   valor?: number;
+  valorArroba?: number;
   foto?: FotoPronta;
 }
 
 export interface NovaSaida {
   /** `pesoKg` só vem preenchido se o animal foi pesado na saída. */
-  animais: { id: string; pesoKg?: number }[];
+  animais: { id: string; pesoKg?: number; valor?: number }[];
   motivo: MotivoSaida;
   data: Dia;
-  valor?: number;
+  valorArroba?: number;
   observacao?: string;
 }
 

@@ -52,6 +52,7 @@ create table public.movimentos (
   data date not null,
   peso_kg numeric,
   valor numeric,
+  valor_arroba numeric,
   observacao text,
   criado_em bigint not null,
   versao bigint not null,
@@ -242,11 +243,12 @@ begin
           v_excluido := true;
         end if;
         insert into public.movimentos
-          (fazenda_id, id, animal_id, tipo, motivo, data, peso_kg, valor, observacao, criado_em, versao, excluido)
+          (fazenda_id, id, animal_id, tipo, motivo, data, peso_kg, valor, valor_arroba, observacao,
+            criado_em, versao, excluido)
         values (
           p_fazenda, (r ->> 'id')::uuid, (r ->> 'animalId')::uuid, r ->> 'tipo', r ->> 'motivo',
-          (r ->> 'data')::date, (r ->> 'pesoKg')::numeric, (r ->> 'valor')::numeric, r ->> 'observacao',
-          (r ->> 'criadoEm')::bigint, v, coalesce(v_excluido, false)
+          (r ->> 'data')::date, (r ->> 'pesoKg')::numeric, (r ->> 'valor')::numeric,
+          (r ->> 'valorArroba')::numeric, r ->> 'observacao', (r ->> 'criadoEm')::bigint, v, coalesce(v_excluido, false)
         )
         on conflict (fazenda_id, id) do update set versao = v;
       exception when data_exception or integrity_constraint_violation then
@@ -301,7 +303,8 @@ begin
         case when excluido then jsonb_build_object('id', id, 'excluido', true)
         else jsonb_strip_nulls(jsonb_build_object(
           'id', id, 'animalId', animal_id, 'tipo', tipo, 'motivo', motivo, 'data', data,
-          'pesoKg', peso_kg, 'valor', valor, 'observacao', observacao, 'criadoEm', criado_em
+          'pesoKg', peso_kg, 'valor', valor, 'valorArroba', valor_arroba, 'observacao', observacao,
+          'criadoEm', criado_em
         )) end), '[]')
       from public.movimentos where fazenda_id = p_fazenda and versao > p_desde and versao <= v
     ),

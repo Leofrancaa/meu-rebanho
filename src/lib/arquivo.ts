@@ -22,7 +22,7 @@ function celula(v: string | number | undefined) {
 /** Planilha no formato que o Excel em português abre direto. */
 export function baixarPlanilha(movimentos: MovimentoComAnimal[]) {
   const linhas = [
-    ["Data", "Tipo", "Motivo", "Número", "Categoria", "Raça", "Lote", "Peso (kg)", "Valor (R$)", "Observação"],
+    ["Data", "Tipo", "Motivo", "Número", "Categoria", "Raça", "Lote", "Peso (kg)", "Valor (R$)", "Valor da arroba (R$)", "Observação"],
     ...movimentos.map((m) => [
       formatarData(m.data),
       m.tipo === "entrada" ? "Entrada" : "Saída",
@@ -33,6 +33,7 @@ export function baixarPlanilha(movimentos: MovimentoComAnimal[]) {
       m.animal.lote,
       m.pesoKg,
       m.valor,
+      m.valorArroba,
       m.observacao,
     ]),
   ];

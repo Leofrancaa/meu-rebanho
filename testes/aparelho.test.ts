@@ -194,6 +194,28 @@ test("registros sem internet sobem depois, e chegam ao outro celular", async () 
   expect(await (await b.local.lerFoto(fotoId))?.grande?.text()).toBe("g-1");
 });
 
+test("valor da arroba chega ao outro celular, com o valor de cada animal", async () => {
+  const a = await (await novo()).ligar();
+  const ids = [
+    await a.local.registrarEntrada(entrada("1", { valor: 4000, valorArroba: 300 })),
+    await a.local.registrarEntrada(entrada("2")),
+  ];
+  await a.local.registrarSaida({
+    animais: ids.map((id, i) => ({ id, valor: 4800 + i })),
+    motivo: "venda",
+    data: "2026-12-20",
+    valorArroba: 320.5,
+  });
+  await a.sinc.sincronizar();
+  const { movimentos } = await (await (await novo()).ligar()).local.carregar();
+  expect(movimentos.map((m) => [m.tipo, m.valor, m.valorArroba]).sort()).toEqual([
+    ["entrada", undefined, undefined],
+    ["entrada", 4000, 300],
+    ["saida", 4800, 320.5],
+    ["saida", 4801, 320.5],
+  ]);
+});
+
 test("resposta perdida: repete o envio sem duplicar", async () => {
   const c = await (await novo()).ligar();
   await c.local.registrarEntrada(entrada("1"));

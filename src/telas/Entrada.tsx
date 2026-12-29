@@ -6,10 +6,11 @@ import { useRef, useState } from "react";
 import { mensagemDeErro, useAviso } from "@/components/Aviso";
 import { Campo, CampoFoto, Escolha } from "@/components/Campos";
 import { useDados } from "@/components/Dados";
+import { CamposValor } from "@/components/CamposValor";
 import { CamposDetalhes, detalhesParaDados, type Detalhes } from "@/components/Detalhes";
 import { Botao } from "@/components/Botao";
 import { Pagina } from "@/components/Pagina";
-import { hoje, lerNumero } from "@/lib/formato";
+import { hoje, lerNumero, valorPelaArroba } from "@/lib/formato";
 import { MOTIVOS_ENTRADA, type FotoPronta, type MotivoEntrada } from "@/lib/tipos";
 import { erroDaData, erroDoPeso, erroDoValor, numeroOpcional } from "@/lib/validar";
 
@@ -28,26 +29,32 @@ export function TelaEntrada() {
   // Vazio significa "hoje", calculado na hora de mostrar e de salvar.
   const [data, setData] = useState<string | null>(null);
   const [valor, setValor] = useState("");
+  const [arroba, setArroba] = useState("");
   const [detalhes, setDetalhes] = useState<Detalhes>({ categoria: "Boi", raca: "", lote: "", observacao: "" });
   const [abertos, setAbertos] = useState(false);
   const [conferir, setConferir] = useState(false);
   const [ocupado, setOcupado] = useState(false);
+
+  const pesoLido = erroDoPeso(peso) ? undefined : numeroOpcional(peso);
+  const arrobaLida = numeroOpcional(arroba);
+  const calculado =
+    pesoLido === undefined || arrobaLida === undefined ? undefined : valorPelaArroba(pesoLido, arrobaLida);
+  const erroNoValor = erroDoValor(valor) || erroDoValor(arroba);
 
   const erros = conferir
     ? {
         numero: numero.trim() ? undefined : "Digite o número",
         peso: erroDoPeso(peso),
         data: erroDaData(data ?? hoje()),
-        valor: erroDoValor(valor),
       }
     : {};
 
   async function salvar(outro: boolean) {
     const dia = data ?? hoje();
     const pesoKg = lerNumero(peso);
-    if (!numero.trim() || erroDoPeso(peso) || pesoKg === null || erroDaData(dia) || erroDoValor(valor)) {
+    if (!numero.trim() || erroDoPeso(peso) || pesoKg === null || erroDaData(dia) || erroNoValor) {
       setConferir(true);
-      if (erroDoValor(valor)) setAbertos(true);
+      if (erroNoValor && motivo !== "compra") setAbertos(true);
       requestAnimationFrame(() =>
         formulario.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus()
       );
@@ -62,7 +69,8 @@ export function TelaEntrada() {
           pesoKg,
           motivo,
           data: dia,
-          valor: numeroOpcional(valor),
+          valor: numeroOpcional(valor) ?? calculado,
+          valorArroba: arrobaLida,
           foto,
         })
       );
@@ -71,7 +79,7 @@ export function TelaEntrada() {
         router.replace(`/animal?id=${id}`);
         return;
       }
-      // Mantém motivo, data, valor e lote: em um lote eles quase sempre se repetem.
+      // Mantém motivo, data, valores e lote: em um lote eles quase sempre se repetem.
       setFoto(undefined);
       setNumero("");
       setPeso("");
@@ -83,6 +91,17 @@ export function TelaEntrada() {
     }
     setOcupado(false);
   }
+
+  const camposValor = (
+    <CamposValor
+      arroba={arroba}
+      valor={valor}
+      aoMudarArroba={setArroba}
+      aoMudarValor={setValor}
+      conferir={conferir}
+      calculado={calculado}
+    />
+  );
 
   return (
     <Pagina titulo="Registrar entrada" voltar="/" estreita>
@@ -120,6 +139,8 @@ export function TelaEntrada() {
 
         <Escolha rotulo="Como chegou?" opcoes={MOTIVOS} value={motivo} aoMudar={setMotivo} />
 
+        {motivo === "compra" && camposValor}
+
         <Campo
           rotulo="Data da entrada"
           type="date"
@@ -141,14 +162,7 @@ export function TelaEntrada() {
           </summary>
           <div className="grid gap-6 pt-3">
             <CamposDetalhes valor={detalhes} aoMudar={setDetalhes} />
-            <Campo
-              rotulo="Valor pago por cabeça"
-              value={valor}
-              aoMudar={setValor}
-              erro={erros.valor}
-              inputMode="decimal"
-              unidade="R$"
-            />
+            {motivo !== "compra" && camposValor}
           </div>
         </details>
 
